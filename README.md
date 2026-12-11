@@ -33,6 +33,35 @@ Build commit: 1a2b3c4
 
 Если клиент собран без `-ldflags`, вместо значений печатается `N/A`.
 
+## Протокол
+
+Клиент и сервер общаются по gRPC, контракт описан в `internal/proto/gophkeeper.proto`, пакет protobuf
+`gophkeeper.v1`.
+
+- `Auth`: `Register` и `Login`, вызываются без токена.
+- `Vault`: `CreateItem`, `UpdateItem`, `DeleteItem`, `GetItem`, стрим записей `ListItems`, загрузка файла стримом
+  кусков `UploadFile` и скачивание стримом `DownloadFile`.
+
+Правила полей (каноническая форма id, `expected_version`, размер и куски файла) записаны в комментариях `.proto`,
+сводка с кодами ответов печатается командой `go doc ./internal/proto`.
+
+Код в `internal/proto` сгенерирован и лежит в репозитории. Для повторной генерации нужны `protoc` 36.2,
+`protoc-gen-go` v1.36.12 и `protoc-gen-go-grpc` v1.6.2:
+
+```bash
+go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
+make proto
+```
+
+Архив `protoc` распаковывается целиком: каталог `include` должен лежать рядом с `bin`, иначе `protoc` не найдёт
+`google/protobuf/timestamp.proto`. Без `make` та же генерация запускается командой `go generate ./internal/proto`.
+Моки mockery для тестов создаёт `make mocks`.
+
+Комментарии к сервисам, методам, сообщениям и полям пишутся в `.proto`, генератор переносит их в godoc. У
+аксессоров, билдеров и методов `Unimplemented*Server` генератор комментариев не ставит, а сгенерированный файл
+вручную не правится. Поэтому файлы с пометкой `Code generated ... DO NOT EDIT.` исключены из проверки godoc.
+
 ## Тесты и проверки
 
 ```bash

@@ -1,6 +1,8 @@
 MODULE := github.com/mgfan1/gophkeeper
 GOLANGCI_LINT_VERSION := v2.16.0
+MOCKERY_VERSION := v2.53.6
 
+PROTOC ?= protoc
 STATICTEST ?= statictest
 EXITCHECK ?= exitcheck
 GODOCCHECK ?= godoccheck
@@ -16,7 +18,15 @@ CLIENT_TARGETS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd6
 
 export MSYS_NO_PATHCONV := 1
 
-.PHONY: build build-all test lint check
+.PHONY: proto mocks build build-all test lint check
+
+proto:
+	cd internal/proto && "$(PROTOC)" --go_out=. --go_opt=paths=source_relative --go_opt=default_api_level=API_OPAQUE \
+		--go-grpc_out=. --go-grpc_opt=paths=source_relative --go-grpc_opt=require_unimplemented_servers=false \
+		gophkeeper.proto
+
+mocks:
+	go run github.com/vektra/mockery/v2@$(MOCKERY_VERSION)
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o dist/ ./cmd/gophkeeper ./cmd/server
