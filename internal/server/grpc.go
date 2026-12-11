@@ -25,7 +25,13 @@ const (
 	keepaliveTimeout     = 20 * time.Second
 )
 
-func newGRPCServer(cert tls.Certificate, logger *slog.Logger) (*grpc.Server, *health.Server) {
+func newGRPCServer(cert tls.Certificate, logger *slog.Logger, tokens grpcapi.TokenVerifier) (*grpc.Server, *health.Server) {
+	unary := []grpc.UnaryServerInterceptor{grpcapi.UnaryLogging(logger), grpcapi.UnaryRecovery(logger)}
+	stream := []grpc.StreamServerInterceptor{grpcapi.StreamLogging(logger), grpcapi.StreamRecovery(logger)}
+	if tokens != nil {
+		unary = append(unary, grpcapi.UnaryAuth(tokens, logger))
+		stream = append(stream, grpcapi.StreamAuth(tokens, logger))
+	}
 	srv := grpc.NewServer(
 		grpc.Creds(credentials.NewTLS(&tls.Config{
 			Certificates: []tls.Certificate{cert},
@@ -35,8 +41,8 @@ func newGRPCServer(cert tls.Certificate, logger *slog.Logger) (*grpc.Server, *he
 		grpc.MaxHeaderListSize(maxHeaderListSize),
 		grpc.MaxConcurrentStreams(maxConcurrentStreams),
 		grpc.KeepaliveParams(keepalive.ServerParameters{Time: keepaliveTime, Timeout: keepaliveTimeout}),
-		grpc.ChainUnaryInterceptor(grpcapi.UnaryLogging(logger), grpcapi.UnaryRecovery(logger)),
-		grpc.ChainStreamInterceptor(grpcapi.StreamLogging(logger), grpcapi.StreamRecovery(logger)),
+		grpc.ChainUnaryInterceptor(unary...),
+		grpc.ChainStreamInterceptor(stream...),
 	)
 	healthSrv := health.NewServer()
 	healthpb.RegisterHealthServer(srv, healthSrv)

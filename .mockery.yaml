@@ -12,3 +12,13 @@ packages:
     interfaces:
       AuthServer:
       VaultServer:
+  github.com/mgfan1/gophkeeper/internal/server/app:
+    interfaces:
+      Users:
+      Hasher:
+      Tokens:
+      Clock:
+  github.com/mgfan1/gophkeeper/internal/server/grpcapi:
+    interfaces:
+      AuthService:
+      TokenVerifier:

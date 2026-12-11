@@ -10,17 +10,30 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
 
 	"github.com/mgfan1/gophkeeper/internal/buildinfo"
+	pb "github.com/mgfan1/gophkeeper/internal/proto"
+	"github.com/mgfan1/gophkeeper/internal/server/app"
+	"github.com/mgfan1/gophkeeper/internal/server/auth"
 	"github.com/mgfan1/gophkeeper/internal/server/config"
+	"github.com/mgfan1/gophkeeper/internal/server/grpcapi"
 	"github.com/mgfan1/gophkeeper/internal/server/storage/postgres"
 	"github.com/mgfan1/gophkeeper/migrations"
 )
 
+const bcryptCost = 12
+
 type registerFunc func(srv grpc.ServiceRegistrar, pool *pgxpool.Pool)
+
+type systemClock struct{}
+
+func (systemClock) Now() time.Time {
+	return time.Now()
+}
 
 // Run запускает сервер и возвращает ошибку, если он не смог стартовать или работать.
 func Run(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) error {
@@ -52,6 +65,17 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	}
 	level.Set(cfg.LogLevel)
 
+	tokens, err := auth.NewTokens(cfg.JWTSecret)
+	if err != nil {
+		logger.LogAttrs(ctx, slog.LevelError, "ошибка конфигурации", slog.String("error", err.Error()))
+		return err
+	}
+	hasher, err := auth.NewHasher(bcryptCost)
+	if err != nil {
+		logger.LogAttrs(ctx, slog.LevelError, "хешер не создан", slog.String("error", err.Error()))
+		return err
+	}
+
 	pool, err := postgres.Connect(ctx, cfg.DatabaseURI, logger.With("component", "postgres"))
 	if err != nil {
 		if ctx.Err() != nil {
@@ -80,7 +104,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		return err
 	}
 
-	srv, healthSrv := newGRPCServer(cfg.Certificate, logger.With("component", "grpc"))
+	storage := postgres.New(pool)
+	srv, healthSrv := newGRPCServer(cfg.Certificate, logger.With("component", "grpc"), tokens)
+	pb.RegisterAuthServer(srv, grpcapi.NewAuthServer(app.NewAuth(storage, hasher, tokens, systemClock{})))
+	pb.RegisterVaultServer(srv, grpcapi.NewVaultServer())
 	if register != nil {
 		register(srv, pool)
 	}

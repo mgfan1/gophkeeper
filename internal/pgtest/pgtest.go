@@ -105,6 +105,14 @@ func EmptyPool(tb testing.TB) *pgxpool.Pool {
 	return pool
 }
 
+// EmptyDSN создаёт пустую базу на один тест, возвращает строку подключения к ней и удаляет базу после теста.
+func EmptyDSN(tb testing.TB) string {
+	tb.Helper()
+
+	pool := EmptyPool(tb)
+	return withDatabase(os.Getenv(EnvDSN), pool.Config().ConnConfig.Database)
+}
+
 func createDatabase(ctx context.Context, dsn string) (string, *pgxpool.Pool, error) {
 	suffix := make([]byte, 8)
 	if _, err := rand.Read(suffix); err != nil {

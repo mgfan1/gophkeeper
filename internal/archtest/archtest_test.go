@@ -40,21 +40,30 @@ type listedPackage struct {
 }
 
 type rule struct {
-	why   string
-	owner func(pkg string) bool
-	bans  func(dep string) bool
+	why      string
+	owner    func(pkg string) bool
+	bans     func(dep string) bool
+	codeOnly bool
 }
 
 var rules = []rule{
 	{
-		why:   "domain использует только стандартную библиотеку",
-		owner: is("internal/domain"),
-		bans:  func(dep string) bool { return !isStd(dep) },
+		why:      "domain использует только стандартную библиотеку",
+		owner:    is("internal/domain"),
+		bans:     func(dep string) bool { return !isStd(dep) },
+		codeOnly: true,
 	},
 	{
-		why:   "app зависит только от domain и стандартной библиотеки",
-		owner: is("internal/server/app"),
-		bans:  func(dep string) bool { return !isStd(dep) && dep != module+"/internal/domain" },
+		why:      "account использует только стандартную библиотеку",
+		owner:    is("internal/account"),
+		bans:     func(dep string) bool { return !isStd(dep) },
+		codeOnly: true,
+	},
+	{
+		why:      "app зависит только от domain и стандартной библиотеки",
+		owner:    is("internal/server/app"),
+		bans:     func(dep string) bool { return !isStd(dep) && dep != module+"/internal/domain" },
+		codeOnly: true,
 	},
 	{
 		why:   "хранилище не зависит от транспорта",
@@ -129,6 +138,19 @@ func TestViolations(t *testing.T) {
 			name: "domain зависит от стороннего модуля",
 			pkgs: []listedPackage{{ImportPath: m("internal/domain"), GoFiles: withDoc, Deps: []string{"errors", "github.com/jackc/pgx/v5"}}},
 			want: []string{"internal/domain зависит от github.com/jackc/pgx/v5"},
+		},
+		{
+			name: "тесты domain используют testify",
+			pkgs: []listedPackage{
+				{ImportPath: m("internal/domain"), GoFiles: withDoc, Deps: []string{"errors"}},
+				{ImportPath: testVariant("internal/domain"), ForTest: m("internal/domain"), Deps: []string{"github.com/stretchr/testify/assert"}},
+				{ImportPath: m("internal/domain.test"), Deps: []string{m("internal/domain"), "testing"}},
+			},
+		},
+		{
+			name: "account зависит от domain",
+			pkgs: []listedPackage{{ImportPath: m("internal/account"), GoFiles: withDoc, Deps: []string{"regexp", m("internal/domain")}}},
+			want: []string{"internal/account зависит от internal/domain"},
 		},
 		{
 			name: "app зависит от хранилища",
@@ -278,12 +300,19 @@ func violations(pkgs []listedPackage) []string {
 		if !ok {
 			continue
 		}
-		if isBase(p) {
+		base := isBase(p)
+		if base {
 			found = append(found, fileProblems(owner, p)...)
 		}
 		for _, dep := range p.Deps {
 			dep = basePath(dep)
+			if dep == owner {
+				continue
+			}
 			for _, r := range rules {
+				if r.codeOnly && !base {
+					continue
+				}
 				if r.owner(owner) && r.bans(dep) {
 					found = append(found, fmt.Sprintf("%s зависит от %s: %s", short(owner), short(dep), r.why))
 				}

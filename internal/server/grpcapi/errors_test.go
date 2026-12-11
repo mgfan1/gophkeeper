@@ -31,6 +31,30 @@ func TestToStatus(t *testing.T) {
 			wantCode: codes.InvalidArgument,
 			wantText: "id не UUID",
 		},
+		{
+			name:     "неверный вход",
+			err:      fmt.Errorf("login: login=alice: %w", domain.ErrBadCredentials),
+			wantCode: codes.Unauthenticated,
+			wantText: "неверный логин или мастер-пароль",
+		},
+		{
+			name:     "нет пользователя",
+			err:      fmt.Errorf("get item: %w", domain.ErrUnauthenticated),
+			wantCode: codes.Unauthenticated,
+			wantText: "сессия недействительна, выполните gophkeeper login",
+		},
+		{
+			name:     "уже существует",
+			err:      fmt.Errorf("create user: login=alice: %w", domain.ErrAlreadyExists),
+			wantCode: codes.AlreadyExists,
+			wantText: "уже существует",
+		},
+		{
+			name:     "не найдено",
+			err:      fmt.Errorf("get item: id=42: %w", domain.ErrNotFound),
+			wantCode: codes.NotFound,
+			wantText: "запись не найдена",
+		},
 		{name: "отмена", err: fmt.Errorf("query: %w", context.Canceled), wantCode: codes.Canceled},
 		{name: "истёк срок", err: context.DeadlineExceeded, wantCode: codes.DeadlineExceeded},
 		{
@@ -54,6 +78,8 @@ func TestToStatus(t *testing.T) {
 			assert.Equal(t, tt.wantCode, st.Code())
 			assert.Contains(t, st.Message(), tt.wantText)
 			assert.NotContains(t, st.Message(), "10.0.0.5")
+			assert.NotContains(t, st.Message(), "login=alice")
+			assert.NotContains(t, st.Message(), "id=42")
 			assert.Equal(t, tt.recorded, c.err)
 		})
 	}

@@ -26,7 +26,7 @@ func startTCPServer(t *testing.T) (string, *certgen.Bundle, logLines) {
 
 	bundle, cert := issue(t)
 	logs := make(logLines, 1000)
-	srv, _ := newGRPCServer(cert, slog.New(slog.NewJSONHandler(logs, nil)))
+	srv, _ := newGRPCServer(cert, slog.New(slog.NewJSONHandler(logs, nil)), nil)
 	lis, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	go func() { _ = srv.Serve(lis) }()

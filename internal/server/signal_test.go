@@ -95,7 +95,7 @@ func runSignalHelper(t *testing.T) {
 	require.NoError(t, err)
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	srv, healthSrv := newGRPCServer(cert, logger)
+	srv, healthSrv := newGRPCServer(cert, logger, nil)
 	srv.RegisterService(&probeDesc, &probe{wait: func(context.Context) error {
 		fmt.Println("entered")
 		<-make(chan struct{})

@@ -46,7 +46,7 @@ func startBubble(t *testing.T, p *probe, timeout time.Duration, wrap func(net.Li
 		poolClosed: make(chan struct{}),
 	}
 	logger := slog.New(slog.NewJSONHandler(b.logs, nil))
-	srv, healthSrv := newGRPCServer(cert, logger)
+	srv, healthSrv := newGRPCServer(cert, logger, nil)
 	srv.RegisterService(&probeDesc, p)
 
 	buf := bufconn.Listen(1 << 20)
@@ -325,5 +325,23 @@ func TestKeepaliveClosesSilentClient(t *testing.T) {
 		closedAt := <-closed
 		assert.Equal(t, keepaliveTime+keepaliveTimeout, closedAt.Sub(start))
 		close(release)
+	})
+}
+
+func TestServeStoppedBeforeStart(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		_, cert := issue(t)
+		logger := slog.New(slog.NewJSONHandler(make(logLines, 100), nil))
+		srv, healthSrv := newGRPCServer(cert, logger, nil)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		poolClosed := false
+
+		err := serve(ctx, srv, healthSrv, bufconn.Listen(1<<20), time.Second, func() { poolClosed = true }, logger)
+
+		require.NoError(t, err)
+		assert.True(t, poolClosed)
 	})
 }

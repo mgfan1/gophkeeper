@@ -1,6 +1,21 @@
 package domain
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
-// ErrInvalidArgument - запрос не прошёл проверку ввода, подробности добавляются через %w.
-var ErrInvalidArgument = errors.New("неверный запрос")
+var (
+	// ErrInvalidArgument - запрос не прошёл проверку ввода, подробности добавляются через %w.
+	ErrInvalidArgument = errors.New("неверный запрос")
+	// ErrNotFound - запрошенного объекта нет.
+	ErrNotFound = errors.New("не найдено")
+	// ErrAlreadyExists - объект с таким ключом уже есть.
+	ErrAlreadyExists = errors.New("уже существует")
+	// ErrOverloaded - сервер не дождался свободного слота для тяжёлого вычисления.
+	ErrOverloaded = errors.New("сервер перегружен")
+	// ErrUnauthenticated - вызов без проверенного пользователя.
+	ErrUnauthenticated = errors.New("пользователь не определён")
+	// ErrBadCredentials - неверный логин или ключ входа, обёрнута в ErrUnauthenticated.
+	ErrBadCredentials = fmt.Errorf("%w: неверный логин или ключ входа", ErrUnauthenticated)
+)

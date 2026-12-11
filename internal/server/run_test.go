@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,15 +11,18 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/metadata"
 
 	"github.com/mgfan1/gophkeeper/internal/buildinfo"
 	"github.com/mgfan1/gophkeeper/internal/certgen"
 	"github.com/mgfan1/gophkeeper/internal/pgtest"
+	pb "github.com/mgfan1/gophkeeper/internal/proto"
 )
 
 const testSecret = "0123456789abcdef0123456789abcdef-jwt-secret"
@@ -145,6 +149,39 @@ func TestRunStopsWhileWaitingForDatabase(t *testing.T) {
 	assert.NotContains(t, messages, "сервер запущен")
 }
 
+func TestRunFailsOnDirtySchema(t *testing.T) {
+	t.Parallel()
+
+	dsn := pgtest.EmptyDSN(t)
+	conn, err := pgx.Connect(t.Context(), dsn)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close(context.WithoutCancel(t.Context())) }()
+	_, err = conn.Exec(t.Context(), `CREATE TABLE schema_migrations (version bigint PRIMARY KEY, dirty boolean NOT NULL)`)
+	require.NoError(t, err)
+	_, err = conn.Exec(t.Context(), `INSERT INTO schema_migrations VALUES (1, true)`)
+	require.NoError(t, err)
+
+	bundle, _ := issue(t)
+	certFile, keyFile := writeTLSFiles(t, bundle)
+	env := map[string]string{
+		"ADDRESS":      "127.0.0.1:0",
+		"DATABASE_URI": dsn,
+		"JWT_SECRET":   testSecret,
+		"TLS_CERT":     certFile,
+		"TLS_KEY":      keyFile,
+	}
+	logs := make(logLines, 100)
+
+	err = run(t.Context(), nil, getenv(env), logs, nil)
+
+	require.Error(t, err)
+	failed := logs.next(t, "миграции не применились")
+	assert.Equal(t, "ERROR", failed["level"])
+	for _, line := range logs.drain() {
+		assert.NotEqual(t, "сервер запущен", line["msg"])
+	}
+}
+
 func TestRunEndToEnd(t *testing.T) {
 	t.Parallel()
 
@@ -158,6 +195,7 @@ func TestRunEndToEnd(t *testing.T) {
 		"TLS_CERT":         certFile,
 		"TLS_KEY":          keyFile,
 		"SHUTDOWN_TIMEOUT": "5s",
+		"LOG_LEVEL":        "debug",
 	}
 
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -195,8 +233,20 @@ func TestRunEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, healthpb.HealthCheckResponse_SERVING, resp.GetStatus())
 
+	token, err := pb.NewAuthClient(conn).Register(t.Context(),
+		pb.RegisterRequest_builder{Login: "run-" + strings.ToLower(rand.Text()[:12]), AuthKey: bytes.Repeat([]byte{7}, 32)}.Build())
+	require.NoError(t, err)
+	callCtx := metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer "+token.GetToken())
+
+	const forged = "forged-token-marker"
+	forgedCtx := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer "+forged)
+	_, err = pb.NewVaultClient(conn).GetItem(forgedCtx, &pb.GetItemRequest{})
+	require.Error(t, err)
+	assert.Equal(t, "DEBUG", logs.next(t, "токен отклонён")["level"])
+	assert.NotContains(t, raw.String(), forged)
+
 	callErr := make(chan error, 1)
-	go func() { callErr <- callWait(context.Background(), conn) }()
+	go func() { callErr <- callWait(callCtx, conn) }()
 	<-entered
 	cancel()
 	logs.next(t, "остановка")
@@ -205,7 +255,7 @@ func TestRunEndToEnd(t *testing.T) {
 	require.NoError(t, <-queried)
 	require.NoError(t, <-callErr)
 	require.NoError(t, <-done)
-	for _, secret := range []string{dsn, testSecret, certFile, keyFile, filepath.Dir(certFile)} {
+	for _, secret := range []string{dsn, testSecret, certFile, keyFile, filepath.Dir(certFile), token.GetToken()} {
 		assert.NotContains(t, raw.String(), secret)
 	}
 }
