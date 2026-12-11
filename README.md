@@ -62,6 +62,39 @@ make proto
 аксессоров, билдеров и методов `Unimplemented*Server` генератор комментариев не ставит, а сгенерированный файл
 вручную не правится. Поэтому файлы с пометкой `Code generated ... DO NOT EDIT.` исключены из проверки godoc.
 
+## Сервер
+
+| Флаг | Переменная | По умолчанию | Значение |
+|---|---|---|---|
+| `-a` | `ADDRESS` | `:3200` | адрес `host:port`, порт от 0 до 65535 |
+| `-d` | `DATABASE_URI` | обязателен | строка подключения к PostgreSQL |
+| `-jwt-secret-file` | `JWT_SECRET` | обязателен | файл с секретом JWT или сам секрет, не короче 32 байт |
+| `-tls-cert` | `TLS_CERT` | обязателен | файл сертификата TLS |
+| `-tls-key` | `TLS_KEY` | обязателен | файл ключа TLS |
+| `-max-file-size` | `MAX_FILE_SIZE` | `67108864` | предел размера файла в байтах, от 1024 до 1073741824 |
+| `-shutdown-timeout` | `SHUTDOWN_TIMEOUT` | `10s` | срок ожидания вызовов при остановке, от `1s` до `5m` |
+| `-log-level` | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` или `error` |
+
+Непустая переменная окружения перекрывает флаг, пустая считается незаданной. Исключение одно: секрет JWT задаётся
+ровно одним источником, переменной `JWT_SECRET` или файлом из `-jwt-secret-file`, оба сразу дают ошибку. Флага с
+самим секретом нет, потому что аргументы процесса видны в списке процессов. По той же причине строку подключения с
+паролем лучше передавать через `DATABASE_URI`, а не через `-d`.
+
+Все параметры сервер проверяет до подключения к базе и пишет каждую ошибку отдельной строкой лога. Лог идёт в
+stderr строками JSON. Конфигурация, строка подключения, секрет и пути к ключам в лог не попадают. При старте сервер
+ждёт базу до 30 сек, применяет миграции и только потом открывает порт.
+
+```bash
+DATABASE_URI='postgres://gophkeeper:password@localhost:5432/gophkeeper' \
+JWT_SECRET="$(openssl rand -hex 32)" \
+TLS_CERT=certs/server.crt TLS_KEY=certs/server.key \
+dist/server
+```
+
+По первому `SIGINT` или `SIGTERM` сервер перестаёт принимать вызовы и ждёт начатые не дольше `SHUTDOWN_TIMEOUT`.
+Если они не успели, сервер прерывает их, ждёт выхода обработчиков и только после этого закрывает подключения к базе.
+Второй сигнал завершает процесс сразу.
+
 ## Тесты и проверки
 
 ```bash
@@ -70,7 +103,20 @@ make check
 ```
 
 `make check` собирает проект, запускает `go vet`, цель `lint` и тесты. Тесты с базой без переменной
-`TEST_DATABASE_DSN` пропускаются, поэтому ни база, ни Docker для `make check` не нужны.
+`TEST_DATABASE_DSN` пропускаются, поэтому ни база, ни Docker для `make check` не нужны. Чтобы прогнать и их, нужен
+сервер PostgreSQL 16, каждый тестовый пакет создаёт на нём свою базу `gophkeeper_test_*` и удаляет её в конце:
+
+```bash
+docker run -d --name gophkeeper-test-pg -e POSTGRES_PASSWORD=postgres -p 127.0.0.1:15432:5432 postgres:16
+export TEST_DATABASE_DSN='postgres://postgres:postgres@127.0.0.1:15432/postgres?sslmode=disable'
+go test ./...
+```
+
+Если тестовый бинарь прервали, его база остаётся. Удалить все такие базы:
+
+```bash
+psql "$TEST_DATABASE_DSN" -Atc "SELECT format('DROP DATABASE %I WITH (FORCE);', datname) FROM pg_database WHERE datname LIKE 'gophkeeper_test_%'" | psql "$TEST_DATABASE_DSN"
+```
 
 Цель `lint` запускает golangci-lint закреплённой версии, `statictest`, проверку gofmt, `go mod tidy -diff`,
 поиск запрещённых конструкций, `exitcheck` и `godoccheck`. Пути к трём локальным инструментам задают переменные:

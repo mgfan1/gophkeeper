@@ -2,13 +2,103 @@ package server
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"io"
+	"log/slog"
+	"net"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/grpc"
 
 	"github.com/mgfan1/gophkeeper/internal/buildinfo"
+	"github.com/mgfan1/gophkeeper/internal/server/config"
+	"github.com/mgfan1/gophkeeper/internal/server/storage/postgres"
+	"github.com/mgfan1/gophkeeper/migrations"
 )
 
+type registerFunc func(srv grpc.ServiceRegistrar, pool *pgxpool.Pool)
+
 // Run запускает сервер и возвращает ошибку, если он не смог стартовать или работать.
-func Run(_ context.Context, _ []string, _ func(string) string, stderr io.Writer) error {
-	buildinfo.Print(stderr, buildinfo.Version, buildinfo.Date, buildinfo.Commit)
-	return nil
+func Run(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) error {
+	ctx, stop := notifyContext(ctx)
+	defer stop()
+	return run(ctx, args, getenv, stderr, nil)
+}
+
+func notifyContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	context.AfterFunc(ctx, stop)
+	return ctx, stop
+}
+
+func run(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer, register registerFunc) error {
+	level := new(slog.LevelVar)
+	logger := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: level}))
+
+	cfg, err := config.Parse(args, getenv)
+	if errors.Is(err, flag.ErrHelp) {
+		config.Usage(stderr)
+		return nil
+	}
+	if err != nil {
+		for _, e := range flatten(err) {
+			logger.LogAttrs(ctx, slog.LevelError, "ошибка конфигурации", slog.String("error", e.Error()))
+		}
+		return err
+	}
+	level.Set(cfg.LogLevel)
+
+	pool, err := postgres.Connect(ctx, cfg.DatabaseURI, logger.With("component", "postgres"))
+	if err != nil {
+		if ctx.Err() != nil {
+			logger.LogAttrs(ctx, slog.LevelInfo, "остановка до старта")
+			return nil //nolint:nilerr // сигнал до старта сервера - штатная остановка
+		}
+		logger.LogAttrs(ctx, slog.LevelError, "база недоступна", slog.String("error", err.Error()))
+		return err
+	}
+	err = postgres.Migrate(ctx, pool, migrations.FS)
+	if ctx.Err() != nil {
+		pool.Close()
+		logger.LogAttrs(ctx, slog.LevelInfo, "остановка до старта")
+		return nil //nolint:nilerr // сигнал во время миграций - штатная остановка
+	}
+	if err != nil {
+		pool.Close()
+		logger.LogAttrs(ctx, slog.LevelError, "миграции не применились", slog.String("error", err.Error()))
+		return err
+	}
+
+	lis, err := new(net.ListenConfig).Listen(ctx, "tcp", cfg.Address)
+	if err != nil {
+		pool.Close()
+		logger.LogAttrs(ctx, slog.LevelError, "порт не открылся", slog.String("error", err.Error()))
+		return err
+	}
+
+	srv, healthSrv := newGRPCServer(cfg.Certificate, logger.With("component", "grpc"))
+	if register != nil {
+		register(srv, pool)
+	}
+	logger.LogAttrs(ctx, slog.LevelInfo, "сервер запущен",
+		slog.String("addr", lis.Addr().String()),
+		slog.String("version", buildinfo.Version),
+	)
+	return serve(ctx, srv, healthSrv, lis, cfg.ShutdownTimeout, pool.Close, logger)
+}
+
+func flatten(err error) []error {
+	var joined interface{ Unwrap() []error }
+	if !errors.As(err, &joined) {
+		return []error{err}
+	}
+	var all []error
+	for _, e := range joined.Unwrap() {
+		all = append(all, flatten(e)...)
+	}
+	return all
 }

@@ -1,0 +1,84 @@
+package server
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"log/slog"
+	"net"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/keepalive"
+
+	"github.com/mgfan1/gophkeeper/internal/server/grpcapi"
+)
+
+const (
+	maxRecvMsgSize       = 1 << 20
+	maxHeaderListSize    = 8 << 10
+	maxConcurrentStreams = 64
+	keepaliveTime        = time.Minute
+	keepaliveTimeout     = 20 * time.Second
+)
+
+func newGRPCServer(cert tls.Certificate, logger *slog.Logger) (*grpc.Server, *health.Server) {
+	srv := grpc.NewServer(
+		grpc.Creds(credentials.NewTLS(&tls.Config{
+			Certificates: []tls.Certificate{cert},
+			MinVersion:   tls.VersionTLS12,
+		})),
+		grpc.MaxRecvMsgSize(maxRecvMsgSize),
+		grpc.MaxHeaderListSize(maxHeaderListSize),
+		grpc.MaxConcurrentStreams(maxConcurrentStreams),
+		grpc.KeepaliveParams(keepalive.ServerParameters{Time: keepaliveTime, Timeout: keepaliveTimeout}),
+		grpc.ChainUnaryInterceptor(grpcapi.UnaryLogging(logger), grpcapi.UnaryRecovery(logger)),
+		grpc.ChainStreamInterceptor(grpcapi.StreamLogging(logger), grpcapi.StreamRecovery(logger)),
+	)
+	healthSrv := health.NewServer()
+	healthpb.RegisterHealthServer(srv, healthSrv)
+	return srv, healthSrv
+}
+
+func serve(ctx context.Context, srv *grpc.Server, healthSrv *health.Server, lis net.Listener,
+	timeout time.Duration, closePool func(), logger *slog.Logger,
+) error {
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(lis) }()
+
+	select {
+	case err := <-served:
+		closePool()
+		logger.LogAttrs(ctx, slog.LevelError, "сервер перестал принимать вызовы", slog.String("error", err.Error()))
+		return err
+	case <-ctx.Done():
+	}
+
+	logger.LogAttrs(ctx, slog.LevelInfo, "остановка", slog.String("cause", context.Cause(ctx).Error()))
+	healthSrv.Shutdown()
+	stopped := make(chan struct{})
+	go func() {
+		srv.GracefulStop()
+		close(stopped)
+	}()
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-stopped:
+	case <-timer.C:
+		logger.LogAttrs(ctx, slog.LevelWarn, "срок остановки истёк, вызовы прерваны", slog.String("timeout", timeout.String()))
+		srv.Stop()
+		<-stopped
+	}
+
+	if err := <-served; err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+		logger.LogAttrs(ctx, slog.LevelError, "сервер остановился с ошибкой", slog.String("error", err.Error()))
+	}
+	closePool()
+	logger.LogAttrs(ctx, slog.LevelInfo, "сервер остановлен")
+	return nil
+}

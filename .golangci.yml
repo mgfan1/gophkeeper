@@ -30,11 +30,11 @@ linters:
       require-specific: true
   exclusions:
     rules:
-      # тесты сами собирают и запускают бинари через go build
+      # тесты сами собирают и запускают бинари: go build и тестовый бинарь подпроцессом
       - path: _test\.go
         linters:
           - gosec
-        text: G204
+        text: G204|G702
 
 formatters:
   enable:
