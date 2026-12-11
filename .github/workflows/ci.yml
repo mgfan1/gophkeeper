@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BUILDINFO: github.com/mgfan1/gophkeeper/internal/buildinfo
+
+jobs:
+  checks:
+    name: Проверки
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test ./...
+
+  client:
+    name: Клиент на ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Тесты клиентских пакетов
+        run: |
+          pkgs=$(go list ./... | grep -vE '/(cmd/server|internal/server|internal/domain|internal/pgtest|internal/e2e|migrations)(/|$)')
+          go test -v $pkgs
+      - name: Версия собранного клиента
+        run: |
+          go build -ldflags "-X $BUILDINFO.Version=ci -X $BUILDINFO.Commit=$(git rev-parse --short HEAD)" -o dist/ ./cmd/gophkeeper
+          ./dist/gophkeeper version
+
+  build:
+    name: Сборка ${{ matrix.goos }}/${{ matrix.goarch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { goos: linux, goarch: amd64 }
+          - { goos: linux, goarch: arm64 }
+          - { goos: darwin, goarch: amd64 }
+          - { goos: darwin, goarch: arm64 }
+          - { goos: windows, goarch: amd64 }
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CGO_ENABLED: "0"
+      GOOS: ${{ matrix.goos }}
+      GOARCH: ${{ matrix.goarch }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Клиент
+        run: |
+          go build -ldflags "-X $BUILDINFO.Version=$(git describe --tags --always) -X $BUILDINFO.Date=$(date -u +%Y-%m-%dT%H:%M:%SZ) -X $BUILDINFO.Commit=$(git rev-parse --short HEAD)" -o dist/ ./cmd/gophkeeper
+      - name: Сервер
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        run: go build -o dist/ ./cmd/server
+      - name: Версия клиента совпадает с коммитом
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        run: |
+          ./dist/gophkeeper version | tee version.txt
+          grep -qx "Build commit: $(git rev-parse --short HEAD)" version.txt
