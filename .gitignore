@@ -1,0 +1,7 @@
+certs/
+.env
+*.pem
+dist/
+.tmp/
+coverage.out
+coverage.html
