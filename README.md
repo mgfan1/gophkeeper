@@ -144,3 +144,29 @@ make check STATICTEST=/path/to/statictest EXITCHECK=/path/to/exitcheck GODOCCHEC
 Порядок работы: правка добавляется в индекс через `git add`, затем запускается `make check`, коммит делается только
 при зелёном результате. gofmt, `go mod tidy -diff` и поиск по коду смотрят содержимое индекса, то есть ровно то,
 что уйдёт в коммит.
+
+Покрытие меряет `covertest` из релиза `go-autotests` v0.13.9, бинарь для Linux. Цель `cover` выгружает содержимое
+индекса в `.tmp/cover` и запускает `covertest` в `golang:1.26` дважды: без базы с порогом 70 % и, если задана
+`TEST_DATABASE_DSN`, с базой с порогом 80 %. Адрес `127.0.0.1` или `localhost` в строке подключения цель заменяет
+на `host.docker.internal`. После прогона каталог `.tmp/cover` удаляется.
+
+```bash
+make cover COVERTEST=/path/to/covertest
+```
+
+Без `make` те же прогоны выполняются командами `docker`. В Git Bash перед ними нужен `MSYS_NO_PATHCONV=1`, а путь
+для `-v` берётся из `pwd -W`, на Linux и macOS вместо него `pwd`:
+
+```bash
+rm -rf .tmp/cover && mkdir -p .tmp/cover && git archive HEAD | tar -x -C .tmp/cover
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W)/.tmp/cover":/src -w /src \
+  -v /path/to/covertest:/usr/local/bin/covertest:ro \
+  golang:1.26 sh -c "go mod download && covertest -test.v -test.run='^TestCoverage70$'"
+MSYS_NO_PATHCONV=1 docker run --rm --add-host=host.docker.internal:host-gateway \
+  -e TEST_DATABASE_DSN='postgres://postgres:postgres@host.docker.internal:15432/postgres?sslmode=disable' \
+  -v "$(pwd -W)/.tmp/cover":/src -w /src -v /path/to/covertest:/usr/local/bin/covertest:ro \
+  golang:1.26 sh -c "go mod download && covertest -test.v -test.run='^TestCoverage80$'"
+rm -rf .tmp/cover
+```
+
+Покрытие на вершине `develop`: 79,9 % без базы и 91,6 % с базой.

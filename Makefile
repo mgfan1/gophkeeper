@@ -6,6 +6,11 @@ PROTOC ?= protoc
 STATICTEST ?= statictest
 EXITCHECK ?= exitcheck
 GODOCCHECK ?= godoccheck
+COVERTEST ?=
+
+GO_IMAGE := golang:1.26
+DOCKER_GO := docker run --rm -v gomodcache:/go/pkg/mod -v gobuildcache:/root/.cache/go-build
+DOCKER_DSN := $(subst @localhost:,@host.docker.internal:,$(subst @127.0.0.1:,@host.docker.internal:,$(TEST_DATABASE_DSN)))
 
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null)
 DATE := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -18,7 +23,7 @@ CLIENT_TARGETS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd6
 
 export MSYS_NO_PATHCONV := 1
 
-.PHONY: proto mocks build build-all test lint check
+.PHONY: proto mocks build build-all test lint check cover
 
 proto:
 	cd internal/proto && "$(PROTOC)" --go_out=. --go_opt=paths=source_relative --go_opt=default_api_level=API_OPAQUE \
@@ -82,3 +87,21 @@ check:
 	go vet ./...
 	@$(MAKE) --no-print-directory lint
 	go test ./...
+
+cover:
+	@test -n "$(COVERTEST)" || { \
+		echo "covertest not found: set COVERTEST to the linux binary from the go-autotests v0.13.9 release" >&2; exit 1; }
+	@rm -rf .tmp/cover && mkdir -p .tmp/cover && git archive "$$(git write-tree)" | tar -x -C .tmp/cover
+	@rc=0; \
+	echo "coverage without the database"; \
+	$(DOCKER_GO) -v "$(CURDIR)/.tmp/cover":/src -w /src -v "$(COVERTEST)":/usr/local/bin/covertest:ro \
+		$(GO_IMAGE) sh -c "go mod download && covertest -test.v -test.run='^TestCoverage70$$'" || rc=1; \
+	if [ -n "$(DOCKER_DSN)" ]; then \
+		echo "coverage with the database"; \
+		$(DOCKER_GO) --add-host=host.docker.internal:host-gateway -e TEST_DATABASE_DSN="$(DOCKER_DSN)" \
+			-v "$(CURDIR)/.tmp/cover":/src -w /src -v "$(COVERTEST)":/usr/local/bin/covertest:ro \
+			$(GO_IMAGE) sh -c "go mod download && covertest -test.v -test.run='^TestCoverage80$$'" || rc=1; \
+	else \
+		echo "TEST_DATABASE_DSN is empty: coverage with the database skipped"; \
+	fi; \
+	rm -rf .tmp/cover; exit $$rc
