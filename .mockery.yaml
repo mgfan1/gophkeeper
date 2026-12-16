@@ -15,10 +15,12 @@ packages:
   github.com/mgfan1/gophkeeper/internal/server/app:
     interfaces:
       Users:
+      Items:
       Hasher:
       Tokens:
       Clock:
   github.com/mgfan1/gophkeeper/internal/server/grpcapi:
     interfaces:
       AuthService:
+      VaultService:
       TokenVerifier:

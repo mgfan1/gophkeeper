@@ -18,10 +18,16 @@ const (
 	badLoginMessage      = "неверный логин или мастер-пароль"
 	notFoundMessage      = "запись не найдена"
 	alreadyExistsMessage = "уже существует"
+	conflictMessage      = "запись изменили на другом устройстве, повторите команду"
+	busyMessage          = "запись сейчас меняется на другом устройстве, повторите позже"
+	overloadedMessage    = "сервер перегружен, повторите позже"
+	canceledMessage      = "запрос отменён"
+	deadlineMessage      = "срок запроса истёк"
 )
 
 var alreadyExistsMessages = map[string]string{
-	pb.Auth_Register_FullMethodName: "логин занят",
+	pb.Auth_Register_FullMethodName:    "логин занят",
+	pb.Vault_CreateItem_FullMethodName: "запись с таким id уже есть",
 }
 
 func toStatus(ctx context.Context, err error) error {
@@ -38,8 +44,16 @@ func toStatus(ctx context.Context, err error) error {
 		return status.Error(codes.AlreadyExists, messageFor(ctx, alreadyExistsMessages, alreadyExistsMessage))
 	case errors.Is(err, domain.ErrNotFound):
 		return status.Error(codes.NotFound, notFoundMessage)
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return status.FromContextError(err).Err()
+	case errors.Is(err, domain.ErrOverloaded):
+		return status.Error(codes.Unavailable, overloadedMessage)
+	case errors.Is(err, domain.ErrBusy):
+		return status.Error(codes.Aborted, busyMessage)
+	case errors.Is(err, domain.ErrConflict):
+		return status.Error(codes.Aborted, conflictMessage)
+	case errors.Is(err, context.Canceled):
+		return status.Error(codes.Canceled, canceledMessage)
+	case errors.Is(err, context.DeadlineExceeded):
+		return status.Error(codes.DeadlineExceeded, deadlineMessage)
 	default:
 		if c := callFrom(ctx); c != nil {
 			c.err = err

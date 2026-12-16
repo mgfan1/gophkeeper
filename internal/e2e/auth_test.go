@@ -52,7 +52,18 @@ type client struct {
 	vault pb.VaultClient
 }
 
+type testServer struct {
+	addr   string
+	bundle *certgen.Bundle
+}
+
 func startServer(t *testing.T, dsn string) client {
+	t.Helper()
+
+	return launch(t, dsn).connect(t)
+}
+
+func launch(t *testing.T, dsn string) testServer {
 	t.Helper()
 
 	bundle, err := certgen.Issue([]string{"localhost", "127.0.0.1"})
@@ -95,8 +106,14 @@ func startServer(t *testing.T, dsn string) client {
 		}
 	}
 
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
-		RootCAs:    bundle.CertPool(),
+	return testServer{addr: addr, bundle: bundle}
+}
+
+func (s testServer) connect(t *testing.T) client {
+	t.Helper()
+
+	conn, err := grpc.NewClient(s.addr, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{
+		RootCAs:    s.bundle.CertPool(),
 		ServerName: "localhost",
 		MinVersion: tls.VersionTLS12,
 	})))
@@ -116,6 +133,10 @@ func randomLogin(t *testing.T) string {
 
 func authKey(b byte) []byte {
 	return bytes.Repeat([]byte{b}, 32)
+}
+
+func withToken(ctx context.Context, token string) context.Context {
+	return metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
 }
 
 func (c client) register(t *testing.T, login string, key []byte) (*pb.TokenResponse, error) {
@@ -177,9 +198,9 @@ func TestRegisterLoginAndToken(t *testing.T) {
 	assert.Equal(t, codes.Unauthenticated, st.Code())
 	assert.Equal(t, "сессия недействительна, выполните gophkeeper login", st.Message())
 
-	withToken := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer "+loggedIn.GetToken())
-	_, err = c.vault.GetItem(withToken, &pb.GetItemRequest{})
-	assert.Equal(t, codes.Unimplemented, status.Code(err))
+	id := string(domain.NewUserID())
+	_, err = c.vault.GetItem(withToken(t.Context(), loggedIn.GetToken()), pb.GetItemRequest_builder{Id: id}.Build())
+	assert.Equal(t, codes.NotFound, status.Code(err))
 }
 
 func TestRandomUserIDs(t *testing.T) {

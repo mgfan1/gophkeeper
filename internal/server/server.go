@@ -107,7 +107,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	storage := postgres.New(pool)
 	srv, healthSrv := newGRPCServer(cfg.Certificate, logger.With("component", "grpc"), tokens)
 	pb.RegisterAuthServer(srv, grpcapi.NewAuthServer(app.NewAuth(storage, hasher, tokens, systemClock{})))
-	pb.RegisterVaultServer(srv, grpcapi.NewVaultServer())
+	pb.RegisterVaultServer(srv, grpcapi.NewVaultServer(app.NewVault(storage, systemClock{})))
 	if register != nil {
 		register(srv, pool)
 	}

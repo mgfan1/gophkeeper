@@ -18,4 +18,8 @@ var (
 	ErrUnauthenticated = errors.New("пользователь не определён")
 	// ErrBadCredentials - неверный логин или ключ входа, обёрнута в ErrUnauthenticated.
 	ErrBadCredentials = fmt.Errorf("%w: неверный логин или ключ входа", ErrUnauthenticated)
+	// ErrConflict - версия записи не совпала с ожидаемой, правка не применена.
+	ErrConflict = errors.New("конфликт версий")
+	// ErrBusy - строку записи держит другая транзакция, обёрнута в ErrConflict.
+	ErrBusy = fmt.Errorf("%w: запись занята другой транзакцией", ErrConflict)
 )

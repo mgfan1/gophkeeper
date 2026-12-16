@@ -55,8 +55,36 @@ func TestToStatus(t *testing.T) {
 			wantCode: codes.NotFound,
 			wantText: "запись не найдена",
 		},
-		{name: "отмена", err: fmt.Errorf("query: %w", context.Canceled), wantCode: codes.Canceled},
-		{name: "истёк срок", err: context.DeadlineExceeded, wantCode: codes.DeadlineExceeded},
+		{
+			name:     "конфликт версий",
+			err:      fmt.Errorf("update item: update item id=42: %w", domain.ErrConflict),
+			wantCode: codes.Aborted,
+			wantText: "запись изменили на другом устройстве, повторите команду",
+		},
+		{
+			name:     "строка занята",
+			err:      fmt.Errorf("delete item: delete item id=42: %w", domain.ErrBusy),
+			wantCode: codes.Aborted,
+			wantText: "запись сейчас меняется на другом устройстве, повторите позже",
+		},
+		{
+			name:     "перегрузка",
+			err:      fmt.Errorf("login: login=alice: %w", domain.ErrOverloaded),
+			wantCode: codes.Unavailable,
+			wantText: "сервер перегружен, повторите позже",
+		},
+		{
+			name:     "отмена",
+			err:      fmt.Errorf("get item: id=42: %w", context.Canceled),
+			wantCode: codes.Canceled,
+			wantText: "запрос отменён",
+		},
+		{
+			name:     "истёк срок",
+			err:      fmt.Errorf("login: login=alice: hash key: %w", context.DeadlineExceeded),
+			wantCode: codes.DeadlineExceeded,
+			wantText: "срок запроса истёк",
+		},
 		{
 			name:     "внутренняя ошибка",
 			err:      internal,
