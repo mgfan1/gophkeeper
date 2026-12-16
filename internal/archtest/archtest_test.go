@@ -86,10 +86,11 @@ var rules = []rule{
 		bans:  isClient,
 	},
 	{
-		why:   "crypto не знает про gRPC и proto",
+		why:   "crypto не знает про gRPC, proto и записи клиента",
 		owner: is("internal/crypto"),
 		bans: func(dep string) bool {
 			return under(module+"/internal/proto")(dep) ||
+				under(module+"/internal/vault")(dep) ||
 				under("google.golang.org/grpc")(dep) ||
 				under("google.golang.org/protobuf")(dep)
 		},
@@ -223,6 +224,22 @@ func TestViolations(t *testing.T) {
 			want: []string{
 				"internal/crypto зависит от google.golang.org/grpc",
 				"internal/crypto зависит от internal/proto",
+			},
+		},
+		{
+			name: "тест crypto зависит от vault и domain",
+			pkgs: []listedPackage{
+				{ImportPath: m("internal/crypto"), GoFiles: withDoc},
+				{
+					ImportPath: testVariant("internal/crypto"),
+					ForTest:    m("internal/crypto"),
+					GoFiles:    withDoc,
+					Deps:       []string{m("internal/vault"), m("internal/domain")},
+				},
+			},
+			want: []string{
+				"internal/crypto зависит от internal/domain",
+				"internal/crypto зависит от internal/vault",
 			},
 		},
 		{
