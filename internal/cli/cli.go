@@ -6,26 +6,72 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
+	"time"
+	"unicode/utf8"
+
+	"golang.org/x/term"
+
+	"github.com/mgfan1/gophkeeper/internal/client"
+	"github.com/mgfan1/gophkeeper/internal/crypto"
 )
 
 const programName = "gophkeeper"
 
 // Run выполняет команду клиента из args и возвращает код выхода процесса.
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	return newApp(stdin, stdout, stderr).run(ctx, args)
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	defer stop()
+	context.AfterFunc(ctx, stop)
+
+	d := deps{
+		newClient: func(addr, caFile string, timeout time.Duration) (Client, error) {
+			return client.New(addr, caFile, timeout)
+		},
+		lookupEnv: os.LookupEnv,
+		now:       time.Now,
+		kdf:       crypto.DefaultKDFParams,
+	}
+	if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		fd := int(f.Fd())
+		d.term = &terminal{
+			readPassword: func() ([]byte, error) { return term.ReadPassword(fd) },
+			saveState: func() (func(), error) {
+				state, err := term.GetState(fd)
+				if err != nil {
+					return nil, err
+				}
+				return func() { _ = term.Restore(fd, state) }, nil
+			},
+		}
+	}
+	return newApp(stdin, stdout, stderr, d).run(ctx, args)
+}
+
+type deps struct {
+	newClient func(addr, caFile string, timeout time.Duration) (Client, error)
+	lookupEnv func(string) (string, bool)
+	now       func() time.Time
+	kdf       crypto.KDFParams
+	term      *terminal
 }
 
 type app struct {
 	commands []*command
-	stdin    io.Reader
+	deps     deps
+	in       *input
 	stdout   io.Writer
 	stderr   io.Writer
+	global   globalFlags
 }
 
 type command struct {
 	name    string
 	args    string
 	summary string
+	help    string
+	rawArgs bool
 	setup   func(fs *flag.FlagSet) action
 }
 
@@ -43,9 +89,13 @@ func usageErrorf(format string, a ...any) error {
 	return &usageError{msg: fmt.Sprintf(format, a...)}
 }
 
-func newApp(stdin io.Reader, stdout, stderr io.Writer) *app {
-	a := &app{stdin: stdin, stdout: stdout, stderr: stderr}
-	a.commands = []*command{a.helpCommand(), a.versionCommand()}
+func newApp(stdin io.Reader, stdout, stderr io.Writer, d deps) *app {
+	a := &app{deps: d, stdout: stdout, stderr: stderr, in: newInput(stdin, stderr, d.term)}
+	a.commands = []*command{
+		a.registerCommand(), a.loginCommand(), a.logoutCommand(),
+		a.addCommand(), a.listCommand(), a.showCommand(), a.editCommand(), a.deleteCommand(),
+		a.helpCommand(), a.versionCommand(),
+	}
 	return a
 }
 
@@ -59,11 +109,15 @@ func (a *app) run(ctx context.Context, args []string) (code int) {
 
 	global := flag.NewFlagSet(programName, flag.ContinueOnError)
 	global.SetOutput(io.Discard)
+	a.global.define(global)
 	if err := global.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			a.printUsage()
 			return 0
 		}
+		return a.usageFailed(err, a.usageLine())
+	}
+	if err := checkFlagsUTF8(global); err != nil {
 		return a.usageFailed(err, a.usageLine())
 	}
 
@@ -79,18 +133,24 @@ func (a *app) run(ctx context.Context, args []string) (code int) {
 	}
 
 	fs, act := cmd.flagSet()
-	if err := fs.Parse(rest[1:]); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			a.printCommandHelp(cmd)
-			return 0
+	cmdArgs := rest[1:]
+	if !cmd.rawArgs {
+		var err error
+		if cmdArgs, err = parseInterspersed(fs, cmdArgs); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				a.printCommandHelp(cmd)
+				return 0
+			}
+			return a.usageFailed(err, cmd.usageLine())
 		}
-		return a.usageFailed(err, cmd.usageLine())
 	}
 
-	err := act(ctx, fs.Args())
+	err := act(ctx, cmdArgs)
 	var usageErr *usageError
 	switch {
 	case err == nil:
+		return 0
+	case errors.Is(err, flag.ErrHelp):
 		return 0
 	case errors.As(err, &usageErr):
 		return a.usageFailed(err, cmd.usageLine())
@@ -98,6 +158,37 @@ func (a *app) run(ctx context.Context, args []string) (code int) {
 		fmt.Fprintln(a.stderr, err)
 		return 1
 	}
+}
+
+func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
+	var positional []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		positional = append(positional, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+	if err := checkFlagsUTF8(fs); err != nil {
+		return nil, err
+	}
+	return positional, nil
+}
+
+func checkFlagsUTF8(fs *flag.FlagSet) error {
+	var bad string
+	fs.Visit(func(f *flag.Flag) {
+		if bad == "" && !utf8.ValidString(f.Value.String()) {
+			bad = f.Name
+		}
+	})
+	if bad != "" {
+		return usageErrorf("флаг -%s не в UTF-8", bad)
+	}
+	return nil
 }
 
 func (a *app) find(name string) *command {
@@ -116,7 +207,7 @@ func (a *app) usageFailed(err error, usage string) int {
 }
 
 func (a *app) usageLine() string {
-	return "Использование: " + programName + " <команда> [аргументы]"
+	return "Использование: " + programName + " [-server host:port] [-ca файл] [-timeout срок] <команда> [аргументы]"
 }
 
 func (a *app) printUsage() {
@@ -127,6 +218,13 @@ func (a *app) printUsage() {
 		fmt.Fprintf(a.stdout, "  %-10s %s\n", c.name, c.summary)
 	}
 	fmt.Fprintln(a.stdout)
+	fmt.Fprintln(a.stdout, "Общие флаги, непустая переменная окружения важнее флага:")
+	fs := flag.NewFlagSet(programName, flag.ContinueOnError)
+	var g globalFlags
+	g.define(fs)
+	fs.SetOutput(a.stdout)
+	fs.PrintDefaults()
+	fmt.Fprintln(a.stdout)
 	fmt.Fprintf(a.stdout, "Справка по команде: %s help <команда>\n", programName)
 }
 
@@ -135,6 +233,10 @@ func (a *app) printCommandHelp(c *command) {
 	fmt.Fprintln(a.stdout, c.usageLine())
 	fmt.Fprintln(a.stdout)
 	fmt.Fprintln(a.stdout, c.summary)
+	if c.help != "" {
+		fmt.Fprintln(a.stdout)
+		fmt.Fprintln(a.stdout, c.help)
+	}
 	if hasFlags(fs) {
 		fmt.Fprintln(a.stdout)
 		fmt.Fprintln(a.stdout, "Флаги:")

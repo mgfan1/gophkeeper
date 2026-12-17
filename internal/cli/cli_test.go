@@ -136,7 +136,7 @@ func TestRun(t *testing.T) {
 			t.Parallel()
 
 			var stdout, stderr bytes.Buffer
-			a := newApp(strings.NewReader(""), &stdout, &stderr)
+			a := newApp(strings.NewReader(""), &stdout, &stderr, newHarness(t).deps())
 			a.commands = append(a.commands, tt.extraCommands...)
 
 			code := a.run(t.Context(), tt.args)

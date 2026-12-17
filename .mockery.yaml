@@ -34,3 +34,6 @@ packages:
       AuthService:
       VaultService:
       TokenVerifier:
+  github.com/mgfan1/gophkeeper/internal/cli:
+    interfaces:
+      Client:
