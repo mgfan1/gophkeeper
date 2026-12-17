@@ -8,14 +8,15 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"regexp"
 	"time"
 	"unicode/utf8"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"golang.org/x/term"
 
 	"github.com/mgfan1/gophkeeper/internal/client"
 	"github.com/mgfan1/gophkeeper/internal/crypto"
+	"github.com/mgfan1/gophkeeper/internal/flagtext"
 )
 
 const programName = "gophkeeper"
@@ -31,9 +32,13 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 			return client.New(addr, caFile, timeout)
 		},
 		lookupEnv: os.LookupEnv,
-		now:       time.Now,
-		loc:       time.Local,
-		kdf:       crypto.DefaultKDFParams,
+		runTUI: func(ctx context.Context, m tea.Model) error {
+			_, err := tea.NewProgram(m, tea.WithAltScreen(), tea.WithContext(ctx)).Run()
+			return err
+		},
+		now: time.Now,
+		loc: time.Local,
+		kdf: crypto.DefaultKDFParams,
 	}
 	if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
 		fd := int(f.Fd())
@@ -54,6 +59,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 type deps struct {
 	newClient func(addr, caFile string, timeout time.Duration) (Client, error)
 	lookupEnv func(string) (string, bool)
+	runTUI    func(ctx context.Context, m tea.Model) error
 	now       func() time.Time
 	loc       *time.Location
 	kdf       crypto.KDFParams
@@ -97,7 +103,7 @@ func newApp(stdin io.Reader, stdout, stderr io.Writer, d deps) *app {
 	a.commands = []*command{
 		a.registerCommand(), a.loginCommand(), a.logoutCommand(),
 		a.addCommand(), a.listCommand(), a.showCommand(), a.editCommand(), a.deleteCommand(), a.downloadCommand(),
-		a.otpCommand(),
+		a.otpCommand(), a.tuiCommand(),
 		a.helpCommand(), a.versionCommand(),
 	}
 	return a
@@ -204,32 +210,8 @@ func (a *app) find(name string) *command {
 	return nil
 }
 
-var flagErrors = []struct {
-	re     *regexp.Regexp
-	format string
-}{
-	{regexp.MustCompile(`^flag provided but not defined: (-\S+)$`), "неизвестный флаг %[1]s"},
-	{regexp.MustCompile(`^flag needs an argument: (-\S+)$`), "флагу %[1]s нужно значение"},
-	{regexp.MustCompile(`^invalid (?:boolean )?value (".*") for (?:flag )?(-\S+): `), "неверное значение %[1]s у флага %[2]s"},
-	{regexp.MustCompile(`^bad flag syntax: (.*)$`), "неверная запись флага %[1]s"},
-}
-
-func flagMessage(err error) string {
-	msg := err.Error()
-	for _, e := range flagErrors {
-		if m := e.re.FindStringSubmatch(msg); m != nil {
-			args := make([]any, 0, len(m)-1)
-			for _, g := range m[1:] {
-				args = append(args, g)
-			}
-			return fmt.Sprintf(e.format, args...)
-		}
-	}
-	return msg
-}
-
 func (a *app) usageFailed(err error, usage string) int {
-	fmt.Fprintln(a.stderr, flagMessage(err))
+	fmt.Fprintln(a.stderr, flagtext.Message(err))
 	fmt.Fprintln(a.stderr, usage)
 	return 2
 }

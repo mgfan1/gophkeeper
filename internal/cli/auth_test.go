@@ -97,7 +97,7 @@ func TestRegisterHelp(t *testing.T) {
 func TestHelpForEveryCommand(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"register", "login", "logout", "add", "list", "show", "edit", "delete", "download", "otp", "version"} {
+	for _, name := range []string{"register", "login", "logout", "add", "list", "show", "edit", "delete", "download", "otp", "tui", "version"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 

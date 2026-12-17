@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/stretchr/testify/require"
 
 	"github.com/mgfan1/gophkeeper/internal/client"
@@ -34,6 +35,7 @@ type harness struct {
 	env     map[string]string
 	now     time.Time
 	term    *terminal
+	runTUI  func(ctx context.Context, m tea.Model) error
 	dials   []string
 	ca      string
 	timeout time.Duration
@@ -65,10 +67,11 @@ func (h *harness) deps() deps {
 			v, ok := h.env[key]
 			return v, ok
 		},
-		now:  func() time.Time { return h.now },
-		loc:  testLoc,
-		kdf:  testKDF,
-		term: h.term,
+		now:    func() time.Time { return h.now },
+		loc:    testLoc,
+		kdf:    testKDF,
+		term:   h.term,
+		runTUI: h.runTUI,
 	}
 }
 
