@@ -131,6 +131,55 @@ func (_c *mockVaultService_DeleteItem_Call) RunAndReturn(run func(context.Contex
 	return _c
 }
 
+// DownloadFile provides a mock function with given fields: ctx, id
+func (_m *mockVaultService) DownloadFile(ctx context.Context, id domain.ItemID) iter.Seq2[domain.FilePart, error] {
+	ret := _m.Called(ctx, id)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DownloadFile")
+	}
+
+	var r0 iter.Seq2[domain.FilePart, error]
+	if rf, ok := ret.Get(0).(func(context.Context, domain.ItemID) iter.Seq2[domain.FilePart, error]); ok {
+		r0 = rf(ctx, id)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(iter.Seq2[domain.FilePart, error])
+		}
+	}
+
+	return r0
+}
+
+// mockVaultService_DownloadFile_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DownloadFile'
+type mockVaultService_DownloadFile_Call struct {
+	*mock.Call
+}
+
+// DownloadFile is a helper method to define mock.On call
+//   - ctx context.Context
+//   - id domain.ItemID
+func (_e *mockVaultService_Expecter) DownloadFile(ctx interface{}, id interface{}) *mockVaultService_DownloadFile_Call {
+	return &mockVaultService_DownloadFile_Call{Call: _e.mock.On("DownloadFile", ctx, id)}
+}
+
+func (_c *mockVaultService_DownloadFile_Call) Run(run func(ctx context.Context, id domain.ItemID)) *mockVaultService_DownloadFile_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(domain.ItemID))
+	})
+	return _c
+}
+
+func (_c *mockVaultService_DownloadFile_Call) Return(_a0 iter.Seq2[domain.FilePart, error]) *mockVaultService_DownloadFile_Call {
+	_c.Call.Return(_a0)
+	return _c
+}
+
+func (_c *mockVaultService_DownloadFile_Call) RunAndReturn(run func(context.Context, domain.ItemID) iter.Seq2[domain.FilePart, error]) *mockVaultService_DownloadFile_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GetItem provides a mock function with given fields: ctx, id
 func (_m *mockVaultService) GetItem(ctx context.Context, id domain.ItemID) (domain.Item, error) {
 	ret := _m.Called(ctx, id)
@@ -292,6 +341,64 @@ func (_c *mockVaultService_UpdateItem_Call) Return(_a0 int64, _a1 error) *mockVa
 }
 
 func (_c *mockVaultService_UpdateItem_Call) RunAndReturn(run func(context.Context, domain.ItemID, int64, []byte) (int64, error)) *mockVaultService_UpdateItem_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// UploadFile provides a mock function with given fields: ctx, header, next
+func (_m *mockVaultService) UploadFile(ctx context.Context, header domain.FileHeader, next func() ([]byte, error)) (int64, error) {
+	ret := _m.Called(ctx, header, next)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UploadFile")
+	}
+
+	var r0 int64
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, domain.FileHeader, func() ([]byte, error)) (int64, error)); ok {
+		return rf(ctx, header, next)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, domain.FileHeader, func() ([]byte, error)) int64); ok {
+		r0 = rf(ctx, header, next)
+	} else {
+		r0 = ret.Get(0).(int64)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, domain.FileHeader, func() ([]byte, error)) error); ok {
+		r1 = rf(ctx, header, next)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// mockVaultService_UploadFile_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UploadFile'
+type mockVaultService_UploadFile_Call struct {
+	*mock.Call
+}
+
+// UploadFile is a helper method to define mock.On call
+//   - ctx context.Context
+//   - header domain.FileHeader
+//   - next func()([]byte , error)
+func (_e *mockVaultService_Expecter) UploadFile(ctx interface{}, header interface{}, next interface{}) *mockVaultService_UploadFile_Call {
+	return &mockVaultService_UploadFile_Call{Call: _e.mock.On("UploadFile", ctx, header, next)}
+}
+
+func (_c *mockVaultService_UploadFile_Call) Run(run func(ctx context.Context, header domain.FileHeader, next func() ([]byte, error))) *mockVaultService_UploadFile_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(domain.FileHeader), args[2].(func() ([]byte, error)))
+	})
+	return _c
+}
+
+func (_c *mockVaultService_UploadFile_Call) Return(_a0 int64, _a1 error) *mockVaultService_UploadFile_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *mockVaultService_UploadFile_Call) RunAndReturn(run func(context.Context, domain.FileHeader, func() ([]byte, error)) (int64, error)) *mockVaultService_UploadFile_Call {
 	_c.Call.Return(run)
 	return _c
 }

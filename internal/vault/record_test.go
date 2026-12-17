@@ -20,6 +20,10 @@ func sampleRecords() map[Type]Record {
 			Type: TypeCard, Name: "зарплатная",
 			Card: &Card{Number: "4111111111111111", Holder: "IVAN PETROV", Expiry: "12/29", CVV: "123"},
 		},
+		TypeFile: {
+			Type: TypeFile, Name: "отчёт", Note: "за декабрь",
+			File: &File{FileName: "отчёт 2026.pdf", Size: 200000, Salt: []byte("0123456789abcdef")},
+		},
 	}
 }
 
@@ -80,10 +84,11 @@ func TestMarshalNotUTF8(t *testing.T) {
 		"holder":   func(r *Record) { r.Card.Holder = cp1251 },
 		"expiry":   func(r *Record) { r.Card.Expiry = cp1251 },
 		"cvv":      func(r *Record) { r.Card.CVV = cp1251 },
+		"filename": func(r *Record) { r.File.FileName = cp1251 },
 	}
 	typeOf := map[string]Type{
 		"username": TypeLogin, "password": TypeLogin, "url": TypeLogin, "text": TypeText,
-		"number": TypeCard, "holder": TypeCard, "expiry": TypeCard, "cvv": TypeCard,
+		"number": TypeCard, "holder": TypeCard, "expiry": TypeCard, "cvv": TypeCard, "filename": TypeFile,
 	}
 	for field, spoil := range tests {
 		types := []Type{typeOf[field]}

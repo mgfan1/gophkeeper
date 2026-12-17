@@ -30,6 +30,14 @@ type Items interface {
 	Items(ctx context.Context, userID domain.UserID, typ domain.ItemType) iter.Seq2[domain.Item, error]
 }
 
+// Files - хранилище файлов.
+type Files interface {
+	// SaveFile сохраняет файл и куски из next одной транзакцией, expected 0 значит новый файл.
+	SaveFile(ctx context.Context, item domain.Item, expected int64, next func() ([]byte, error)) (int64, error)
+	// FileParts отдаёт запись файла, затем его куски одной версии.
+	FileParts(ctx context.Context, userID domain.UserID, id domain.ItemID) iter.Seq2[domain.FilePart, error]
+}
+
 // Hasher - хеширование и сверка ключа входа.
 type Hasher interface {
 	// Hash возвращает хеш ключа входа.

@@ -25,7 +25,12 @@ import (
 	"github.com/mgfan1/gophkeeper/migrations"
 )
 
-const bcryptCost = 12
+const (
+	bcryptCost    = 12
+	chunkWait     = 30 * time.Second
+	ownerUploads  = 2
+	minUploadRate = 64 << 10
+)
 
 type registerFunc func(srv grpc.ServiceRegistrar, pool *pgxpool.Pool)
 
@@ -107,7 +112,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	storage := postgres.New(pool)
 	srv, healthSrv := newGRPCServer(cfg.Certificate, logger.With("component", "grpc"), tokens)
 	pb.RegisterAuthServer(srv, grpcapi.NewAuthServer(app.NewAuth(storage, hasher, tokens, systemClock{})))
-	pb.RegisterVaultServer(srv, grpcapi.NewVaultServer(app.NewVault(storage, systemClock{})))
+	vault := app.NewVault(storage, storage, systemClock{}, cfg.MaxFileSize)
+	pb.RegisterVaultServer(srv, grpcapi.NewVaultServer(vault, fileLimits(pool.Config().MaxConns)))
 	if register != nil {
 		register(srv, pool)
 	}
@@ -116,6 +122,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		slog.String("version", buildinfo.Version),
 	)
 	return serve(ctx, srv, healthSrv, lis, cfg.ShutdownTimeout, pool.Close, logger)
+}
+
+func fileLimits(maxConns int32) grpcapi.FileLimits {
+	return grpcapi.FileLimits{ChunkWait: chunkWait, Uploads: int64(maxConns / 2), PerOwner: ownerUploads, MinRate: minUploadRate}
 }
 
 func flatten(err error) []error {

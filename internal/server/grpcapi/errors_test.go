@@ -18,7 +18,7 @@ func TestToStatus(t *testing.T) {
 	t.Parallel()
 
 	internal := errors.New("dial tcp 10.0.0.5:5432: connection refused")
-	checkErr := fmt.Errorf("upload file: save file id=42: %w: запись не файл", domain.ErrInvalidArgument)
+	checkErr := fmt.Errorf("upload file: save file id=42: %w", domain.Invalidf("запись не файл"))
 	tests := []struct {
 		name     string
 		err      error
@@ -68,6 +68,18 @@ func TestToStatus(t *testing.T) {
 			err:      fmt.Errorf("delete item: delete item id=42: %w", domain.ErrBusy),
 			wantCode: codes.Aborted,
 			wantText: "запись сейчас меняется на другом устройстве, повторите позже",
+		},
+		{
+			name:     "файл больше предела",
+			err:      domain.ErrTooLarge,
+			wantCode: codes.ResourceExhausted,
+			wantText: "размер больше допустимого",
+		},
+		{
+			name:     "куски больше объявленного размера",
+			err:      fmt.Errorf("upload file: save file id=42: куски больше объявленных 200 байт: %w", domain.ErrTooLarge),
+			wantCode: codes.ResourceExhausted,
+			wantText: "размер больше допустимого",
 		},
 		{
 			name:     "перегрузка",

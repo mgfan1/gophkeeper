@@ -10,13 +10,15 @@ import (
 
 // Vault - сценарии работы с записями владельца из контекста вызова.
 type Vault struct {
-	items Items
-	clock Clock
+	items       Items
+	files       Files
+	clock       Clock
+	maxFileSize int64
 }
 
-// NewVault создаёт сценарии работы с записями.
-func NewVault(items Items, clock Clock) *Vault {
-	return &Vault{items: items, clock: clock}
+// NewVault создаёт сценарии работы с записями и файлами не больше maxFileSize байт шифротекста.
+func NewVault(items Items, files Files, clock Clock, maxFileSize int64) *Vault {
+	return &Vault{items: items, files: files, clock: clock, maxFileSize: maxFileSize}
 }
 
 // CreateItem сохраняет новую запись владельца и возвращает её версию.

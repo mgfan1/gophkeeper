@@ -19,7 +19,7 @@ func newTestVault(t *testing.T) (*Vault, *mockItems, *mockClock, context.Context
 
 	items, clock := newMockItems(t), newMockClock(t)
 	userID := domain.NewUserID()
-	return NewVault(items, clock), items, clock, domain.ContextWithUserID(t.Context(), userID), userID
+	return NewVault(items, nil, clock, testMaxFileSize), items, clock, domain.ContextWithUserID(t.Context(), userID), userID
 }
 
 func TestVaultCreateItem(t *testing.T) {

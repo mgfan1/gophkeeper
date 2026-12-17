@@ -44,7 +44,7 @@ func startProtected(t *testing.T, probe *probeServer) protected {
 
 	conn, logs := startServer(t, func(srv *grpc.Server) {
 		pb.RegisterAuthServer(srv, NewAuthServer(service))
-		pb.RegisterVaultServer(srv, NewVaultServer(vault))
+		pb.RegisterVaultServer(srv, NewVaultServer(vault, testLimits))
 		healthpb.RegisterHealthServer(srv, health.NewServer())
 		if probe != nil {
 			srv.RegisterService(&probeDesc, probe)

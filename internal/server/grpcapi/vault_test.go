@@ -45,7 +45,7 @@ func startVault(t *testing.T) (pb.VaultClient, *mockVaultService, logLines) {
 	t.Helper()
 
 	service := newMockVaultService(t)
-	conn, logs := startServer(t, func(srv *grpc.Server) { pb.RegisterVaultServer(srv, NewVaultServer(service)) }, nil, nil)
+	conn, logs := startServer(t, func(srv *grpc.Server) { pb.RegisterVaultServer(srv, NewVaultServer(service, testLimits)) }, nil, nil)
 	return pb.NewVaultClient(conn), service, logs
 }
 
@@ -320,14 +320,4 @@ func TestListItemsCanceledByClient(t *testing.T) {
 		require.FailNow(t, "итератор не завершился после отмены")
 	}
 	assert.Equal(t, "Canceled", logs.next(t, "вызов")["code"])
-}
-
-func TestUploadFileUnimplemented(t *testing.T) {
-	t.Parallel()
-
-	client, _, _ := startVault(t)
-	stream, err := client.UploadFile(t.Context())
-	require.NoError(t, err)
-	_, err = stream.CloseAndRecv()
-	assert.Equal(t, codes.Unimplemented, status.Code(err))
 }

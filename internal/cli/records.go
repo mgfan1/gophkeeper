@@ -23,6 +23,7 @@ type recordFlags struct {
 	in        *string
 	holder    *string
 	expiry    *string
+	path      *string
 	newSecret *bool
 }
 
@@ -30,6 +31,7 @@ var typeFlags = map[vault.Type][]string{
 	vault.TypeLogin: {"username", "url", "new-secret"},
 	vault.TypeText:  {"in"},
 	vault.TypeCard:  {"holder", "expiry", "new-secret"},
+	vault.TypeFile:  {"path"},
 }
 
 var commonFlags = []string{"name", "note", "note-file"}
@@ -50,6 +52,9 @@ func defineRecordFlags(fs *flag.FlagSet, typ vault.Type, edit bool) *recordFlags
 	if all || typ == vault.TypeCard {
 		f.holder = fs.String("holder", "", "держатель карты")
 		f.expiry = fs.String("expiry", "", "срок действия MM/YY")
+	}
+	if all || typ == vault.TypeFile {
+		f.path = fs.String("path", "", "файл для загрузки, в edit заменяет содержимое")
 	}
 	if edit {
 		f.newSecret = fs.Bool("new-secret", false, "спросить новый пароль записи или номер и CVV карты")
@@ -97,7 +102,7 @@ func (a *app) addCommand() *command {
 	}
 	return &command{
 		name:    "add",
-		args:    "login|text|card [флаги]",
+		args:    "login|text|card|file [флаги]",
 		summary: "новая запись, печатает её id",
 		help:    strings.TrimSuffix(help.String(), "\n"),
 		rawArgs: true,
@@ -126,7 +131,7 @@ func (a *app) parseAdd(args []string) (vault.Type, *recordFlags, error) {
 		return "", nil, asUsageError(err)
 	}
 	if len(positional) == 0 {
-		return "", nil, usageErrorf("укажите тип записи: login, text или card")
+		return "", nil, usageErrorf("укажите тип записи: login, text, card или file")
 	}
 	typ, err := vault.ParseType(positional[0])
 	if err != nil {
@@ -170,6 +175,16 @@ func (a *app) add(ctx context.Context, typ vault.Type, f *recordFlags) error {
 		}
 		if err := vault.CheckExpiry(*f.expiry); err != nil {
 			return usageErrorf("%v", err)
+		}
+	}
+	var upload fileSource
+	if typ == vault.TypeFile {
+		if *f.path == "" {
+			return usageErrorf("укажите -path")
+		}
+		var err error
+		if upload, err = statFile(*f.path); err != nil {
+			return err
 		}
 	}
 	textFromStdin := typ == vault.TypeText && (*f.in == "" || *f.in == "-")
@@ -228,6 +243,15 @@ func (a *app) add(ctx context.Context, typ vault.Type, f *recordFlags) error {
 		if record.Note, err = a.stdinNote(ctx); err != nil {
 			return err
 		}
+	}
+	if typ == vault.TypeFile {
+		record.File = &vault.File{FileName: upload.name}
+		id, _, err := a.uploadFile(ctx, v, upload, client.FileUpload{Record: record})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(a.stdout, id)
+		return nil
 	}
 
 	var id string
@@ -289,7 +313,7 @@ func (a *app) listCommand() *command {
 		name:    "list",
 		summary: "список записей, сначала последние изменённые",
 		setup: func(fs *flag.FlagSet) action {
-			typeName := fs.String("type", "", "только записи этого типа: login, text или card")
+			typeName := fs.String("type", "", "только записи этого типа: login, text, card или file")
 			return func(ctx context.Context, args []string) error {
 				if len(args) > 0 {
 					return usageErrorf("лишний аргумент %q", args[0])
@@ -298,7 +322,7 @@ func (a *app) listCommand() *command {
 				if *typeName != "" {
 					var err error
 					if typ, err = vault.ParseType(*typeName); err != nil {
-						return usageErrorf("%v, допустимые типы: login, text, card", err)
+						return usageErrorf("%v, допустимые типы: login, text, card, file", err)
 					}
 				}
 				v, err := a.openVault(ctx)
@@ -385,6 +409,13 @@ func (a *app) editCommand() *command {
 }
 
 func (a *app) edit(ctx context.Context, id string, f *recordFlags, set map[string]bool) error {
+	var upload fileSource
+	if set["path"] {
+		var err error
+		if upload, err = statFile(*f.path); err != nil {
+			return err
+		}
+	}
 	var text []byte
 	if set["in"] && !f.textFromStdin(set) {
 		var err error
@@ -470,6 +501,17 @@ func (a *app) edit(ctx context.Context, id string, f *recordFlags, set map[strin
 		if record.Note, err = a.stdinNote(ctx); err != nil {
 			return err
 		}
+	}
+	if set["path"] {
+		file := *record.File
+		file.FileName = upload.name
+		record.File = &file
+		_, version, err := a.uploadFile(ctx, v, upload, client.FileUpload{ID: item.ID, Expected: item.Version, Record: record})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(a.stdout, "запись %s изменена, версия %d\n", item.ID[:idPrefixLen], version)
+		return nil
 	}
 
 	var version int64

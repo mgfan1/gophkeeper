@@ -8,9 +8,11 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -55,6 +57,7 @@ type client struct {
 type testServer struct {
 	addr   string
 	bundle *certgen.Bundle
+	stop   func() error
 }
 
 func startServer(t *testing.T, dsn string) client {
@@ -64,6 +67,12 @@ func startServer(t *testing.T, dsn string) client {
 }
 
 func launch(t *testing.T, dsn string) testServer {
+	t.Helper()
+
+	return launchWith(t, dsn, nil)
+}
+
+func launchWith(t *testing.T, dsn string, extra map[string]string) testServer {
 	t.Helper()
 
 	bundle, err := certgen.Issue([]string{"localhost", "127.0.0.1"})
@@ -80,14 +89,19 @@ func launch(t *testing.T, dsn string) testServer {
 		"TLS_KEY":          keyFile,
 		"SHUTDOWN_TIMEOUT": "2s",
 	}
+	maps.Copy(env, extra)
 
 	logs := make(logLines, 1000)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- server.Run(ctx, nil, func(key string) string { return env[key] }, logs) }()
-	t.Cleanup(func() {
+	wait := sync.OnceValue(func() error { return <-done })
+	stop := func() error {
 		cancel()
-		if err := <-done; err != nil {
+		return wait()
+	}
+	t.Cleanup(func() {
+		if err := stop(); err != nil {
 			t.Errorf("server.Run: %v", err)
 		}
 	})
@@ -100,13 +114,14 @@ func launch(t *testing.T, dsn string) testServer {
 				addr, _ = line["addr"].(string)
 			}
 		case err := <-done:
+			done <- err
 			require.FailNow(t, "сервер не запустился", "%v", err)
 		case <-t.Context().Done():
 			require.FailNow(t, "сервер не запустился")
 		}
 	}
 
-	return testServer{addr: addr, bundle: bundle}
+	return testServer{addr: addr, bundle: bundle, stop: stop}
 }
 
 func (s testServer) connect(t *testing.T) client {

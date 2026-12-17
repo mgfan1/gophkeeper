@@ -63,6 +63,9 @@ func (a *app) printItem(item client.Item, reveal bool) {
 		fmt.Fprintf(w, "держатель: %s\n", r.Card.Holder)
 		fmt.Fprintf(w, "срок: %s\n", r.Card.Expiry)
 		fmt.Fprintf(w, "CVV: %s\n", secret(r.Card.CVV))
+	case r.File != nil:
+		fmt.Fprintf(w, "имя файла: %s\n", r.File.FileName)
+		fmt.Fprintf(w, "размер: %d байт\n", r.File.Size)
 	case r.Text != nil:
 		fmt.Fprintf(w, "\n%s\n", r.Text.Text)
 	}

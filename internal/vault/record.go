@@ -21,10 +21,12 @@ const (
 	TypeText Type = "text"
 	// TypeCard - банковская карта.
 	TypeCard Type = "card"
+	// TypeFile - файл.
+	TypeFile Type = "file"
 )
 
 // Types - известные типы записей в порядке справки.
-var Types = []Type{TypeLogin, TypeText, TypeCard}
+var Types = []Type{TypeLogin, TypeText, TypeCard, TypeFile}
 
 var (
 	// ErrNotUTF8 - строковое поле записи не в UTF-8.
@@ -63,6 +65,8 @@ type Record struct {
 	Text *Text
 	// Card - данные записи типа card.
 	Card *Card
+	// File - метаданные записи типа file.
+	File *File
 }
 
 type wireRecord struct {
@@ -73,6 +77,7 @@ type wireRecord struct {
 	Login *Login `json:"login,omitempty"`
 	Text  *Text  `json:"text,omitempty"`
 	Card  *Card  `json:"card,omitempty"`
+	File  *File  `json:"file,omitempty"`
 }
 
 // ParseType возвращает тип по имени, неизвестное имя даёт ошибку.
@@ -95,6 +100,7 @@ func Marshal(r Record) ([]byte, error) {
 	enc.SetEscapeHTML(false)
 	err := enc.Encode(wireRecord{
 		V: FormatVersion, Type: r.Type, Name: r.Name, Note: r.Note, Login: r.Login, Text: r.Text, Card: r.Card,
+		File: r.File,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("кодирование записи: %w", err)
@@ -114,7 +120,7 @@ func Unmarshal(data []byte, want Type) (Record, error) {
 	if w.Type != want {
 		return Record{}, ErrTypeMismatch
 	}
-	r := Record{Type: w.Type, Name: w.Name, Note: w.Note, Login: w.Login, Text: w.Text, Card: w.Card}
+	r := Record{Type: w.Type, Name: w.Name, Note: w.Note, Login: w.Login, Text: w.Text, Card: w.Card, File: w.File}
 	if err := r.checkShape(); err != nil {
 		return Record{}, err
 	}
@@ -133,6 +139,9 @@ func (r Record) validate() error {
 	if r.Card != nil {
 		return r.Card.Validate()
 	}
+	if r.File != nil {
+		return r.File.Validate()
+	}
 	return nil
 }
 
@@ -143,7 +152,9 @@ func (r Record) checkShape() error {
 	if r.Name == "" {
 		return errors.New("у записи нет названия")
 	}
-	blocks := map[Type]bool{TypeLogin: r.Login != nil, TypeText: r.Text != nil, TypeCard: r.Card != nil}
+	blocks := map[Type]bool{
+		TypeLogin: r.Login != nil, TypeText: r.Text != nil, TypeCard: r.Card != nil, TypeFile: r.File != nil,
+	}
 	count := 0
 	for _, present := range blocks {
 		if present {
@@ -171,6 +182,8 @@ func (r Record) fields() []field {
 	case r.Card != nil:
 		fields = append(fields, field{"number", r.Card.Number}, field{"holder", r.Card.Holder},
 			field{"expiry", r.Card.Expiry}, field{"cvv", r.Card.CVV})
+	case r.File != nil:
+		fields = append(fields, field{"filename", r.File.FileName})
 	}
 	return fields
 }

@@ -48,6 +48,14 @@ func startServer(t *testing.T, register func(srv *grpc.Server), inner []grpc.Una
 ) (*grpc.ClientConn, logLines) {
 	t.Helper()
 
+	return startServerWith(t, register, inner, nil, tokens)
+}
+
+func startServerWith(t *testing.T, register func(srv *grpc.Server), inner []grpc.UnaryServerInterceptor,
+	streamInner []grpc.StreamServerInterceptor, tokens TokenVerifier,
+) (*grpc.ClientConn, logLines) {
+	t.Helper()
+
 	bundle, err := certgen.Issue([]string{"localhost"})
 	require.NoError(t, err)
 	cert, err := bundle.ServerCertificate()
@@ -61,6 +69,7 @@ func startServer(t *testing.T, register func(srv *grpc.Server), inner []grpc.Una
 		unary = append(unary, UnaryAuth(tokens, logger))
 		stream = append(stream, StreamAuth(tokens, logger))
 	}
+	stream = append(stream, streamInner...)
 	srv := grpc.NewServer(
 		grpc.Creds(credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})),
 		grpc.ChainUnaryInterceptor(unary...),

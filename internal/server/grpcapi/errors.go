@@ -3,7 +3,6 @@ package grpcapi
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -20,8 +19,10 @@ const (
 	notFoundMessage      = "запись не найдена"
 	alreadyExistsMessage = "уже существует"
 	conflictMessage      = "запись изменили на другом устройстве, повторите команду"
-	busyMessage          = "запись сейчас меняется на другом устройстве, повторите позже"
+	busyMessage          = pb.BusyMessage
 	overloadedMessage    = "сервер перегружен, повторите позже"
+	tooLargeMessage      = "размер больше допустимого"
+	uploadsMessage       = pb.UploadsMessage
 	canceledMessage      = "запрос отменён"
 	deadlineMessage      = "срок запроса истёк"
 )
@@ -29,6 +30,7 @@ const (
 var alreadyExistsMessages = map[string]string{
 	pb.Auth_Register_FullMethodName:    "логин занят",
 	pb.Vault_CreateItem_FullMethodName: "запись с таким id уже есть",
+	pb.Vault_UploadFile_FullMethodName: "запись с таким id уже есть",
 }
 
 func toStatus(ctx context.Context, err error) error {
@@ -37,11 +39,10 @@ func toStatus(ctx context.Context, err error) error {
 		return nil
 	case errors.Is(err, domain.ErrInvalidArgument):
 		record(ctx, err)
-		msg := err.Error()
-		if i := strings.Index(msg, domain.ErrInvalidArgument.Error()); i > 0 {
-			msg = msg[i:]
+		if invalid, ok := errors.AsType[*domain.InvalidError](err); ok {
+			return status.Error(codes.InvalidArgument, invalid.Error())
 		}
-		return status.Error(codes.InvalidArgument, msg)
+		return status.Error(codes.InvalidArgument, domain.ErrInvalidArgument.Error())
 	case errors.Is(err, domain.ErrBadCredentials):
 		return status.Error(codes.Unauthenticated, badLoginMessage)
 	case errors.Is(err, domain.ErrUnauthenticated):
@@ -50,6 +51,8 @@ func toStatus(ctx context.Context, err error) error {
 		return status.Error(codes.AlreadyExists, messageFor(ctx, alreadyExistsMessages, alreadyExistsMessage))
 	case errors.Is(err, domain.ErrNotFound):
 		return status.Error(codes.NotFound, notFoundMessage)
+	case errors.Is(err, domain.ErrTooLarge):
+		return status.Error(codes.ResourceExhausted, tooLargeMessage)
 	case errors.Is(err, domain.ErrOverloaded):
 		return status.Error(codes.Unavailable, overloadedMessage)
 	case errors.Is(err, domain.ErrBusy):

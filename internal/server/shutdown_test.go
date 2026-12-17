@@ -40,6 +40,14 @@ func startBubble(t *testing.T, p *probe, timeout time.Duration, wrap func(net.Li
 ) *bubble {
 	t.Helper()
 
+	return startBubbleWith(t, func(srv *grpc.Server) { srv.RegisterService(&probeDesc, p) }, timeout, wrap, dial)
+}
+
+func startBubbleWith(t *testing.T, register func(srv *grpc.Server), timeout time.Duration,
+	wrap func(net.Listener) net.Listener, dial func(net.Conn) net.Conn,
+) *bubble {
+	t.Helper()
+
 	bundle, cert := issue(t)
 	b := &bubble{
 		logs:       make(logLines, 1000),
@@ -48,7 +56,7 @@ func startBubble(t *testing.T, p *probe, timeout time.Duration, wrap func(net.Li
 	}
 	logger := slog.New(slog.NewJSONHandler(b.logs, nil))
 	srv, healthSrv := newGRPCServer(cert, logger, nil)
-	srv.RegisterService(&probeDesc, p)
+	register(srv)
 
 	buf := bufconn.Listen(1 << 20)
 	var lis net.Listener = buf

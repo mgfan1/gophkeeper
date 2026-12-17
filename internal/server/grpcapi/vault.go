@@ -2,9 +2,10 @@ package grpcapi
 
 import (
 	"context"
-	"fmt"
 	"iter"
+	"time"
 
+	"golang.org/x/sync/semaphore"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -32,17 +33,43 @@ type VaultService interface {
 	GetItem(ctx context.Context, id domain.ItemID) (domain.Item, error)
 	// ListItems отдаёт записи от последних изменённых, тип 0 значит все типы.
 	ListItems(ctx context.Context, typ domain.ItemType) iter.Seq2[domain.Item, error]
+	// UploadFile сохраняет файл из заголовка и кусков next, конец кусков next отмечает io.EOF.
+	UploadFile(ctx context.Context, header domain.FileHeader, next func() ([]byte, error)) (int64, error)
+	// DownloadFile отдаёт запись файла, затем его куски одной версии.
+	DownloadFile(ctx context.Context, id domain.ItemID) iter.Seq2[domain.FilePart, error]
 }
 
-// VaultServer - транспорт сервиса Vault. Загрузка и скачивание файлов пока отвечают Unimplemented.
+// FileLimits - пределы загрузки файлов.
+type FileLimits struct {
+	// ChunkWait - сколько сервер ждёт следующий кусок загрузки.
+	ChunkWait time.Duration
+	// Uploads - сколько загрузок идёт одновременно.
+	Uploads int64
+	// PerOwner - сколько загрузок одновременно ведёт один владелец, 0 значит без отдельного предела.
+	PerOwner int
+	// MinRate - самая низкая скорость загрузки в байтах в секунду, по ней и размеру считается срок всей загрузки, 0 значит без срока.
+	MinRate int64
+}
+
+// VaultServer - транспорт сервиса Vault.
 type VaultServer struct {
 	pb.UnimplementedVaultServer
-	service VaultService
+	service   VaultService
+	chunkWait time.Duration
+	minRate   int64
+	uploads   *semaphore.Weighted
+	owners    *ownerUploads
 }
 
 // NewVaultServer создаёт транспорт сервиса Vault поверх сценариев service.
-func NewVaultServer(service VaultService) *VaultServer {
-	return &VaultServer{service: service}
+func NewVaultServer(service VaultService, limits FileLimits) *VaultServer {
+	return &VaultServer{
+		service:   service,
+		chunkWait: limits.ChunkWait,
+		minRate:   limits.MinRate,
+		uploads:   semaphore.NewWeighted(limits.Uploads),
+		owners:    &ownerUploads{limit: limits.PerOwner, count: map[domain.UserID]int{}},
+	}
 }
 
 // CreateItem сохраняет новую запись владельца.
@@ -53,8 +80,7 @@ func (s *VaultServer) CreateItem(ctx context.Context, req *pb.CreateItemRequest)
 	}
 	typ, ok := itemTypes[req.GetType()]
 	if !ok || typ == domain.ItemFile {
-		return nil, toStatus(ctx, fmt.Errorf("%w: тип записи не задан или это файл, файлы сохраняет UploadFile",
-			domain.ErrInvalidArgument))
+		return nil, toStatus(ctx, domain.Invalidf("тип записи не задан или это файл, файлы сохраняет UploadFile"))
 	}
 	if err := checkData(req.GetData()); err != nil {
 		return nil, toStatus(ctx, err)
@@ -120,7 +146,7 @@ func (s *VaultServer) ListItems(req *pb.ListItemsRequest, stream grpc.ServerStre
 	if req.GetType() != pb.ItemType_ITEM_TYPE_UNSPECIFIED {
 		var ok bool
 		if typ, ok = itemTypes[req.GetType()]; !ok {
-			return toStatus(ctx, fmt.Errorf("%w: неизвестный тип записи %d", domain.ErrInvalidArgument, req.GetType()))
+			return toStatus(ctx, domain.Invalidf("неизвестный тип записи %d", req.GetType()))
 		}
 	}
 	for item, err := range s.service.ListItems(ctx, typ) {
@@ -136,14 +162,14 @@ func (s *VaultServer) ListItems(req *pb.ListItemsRequest, stream grpc.ServerStre
 
 func checkData(data []byte) error {
 	if len(data) == 0 || len(data) > domain.MaxItemData {
-		return fmt.Errorf("%w: данные записи должны быть от 1 до %d байт", domain.ErrInvalidArgument, domain.MaxItemData)
+		return domain.Invalidf("данные записи должны быть от 1 до %d байт", domain.MaxItemData)
 	}
 	return nil
 }
 
 func checkExpected(has bool, version int64) error {
 	if !has || version < 1 {
-		return fmt.Errorf("%w: нужна ожидаемая версия записи не меньше 1", domain.ErrInvalidArgument)
+		return domain.Invalidf("нужна ожидаемая версия записи не меньше 1")
 	}
 	return nil
 }

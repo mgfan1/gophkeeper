@@ -7,6 +7,10 @@ import (
 
 	client "github.com/mgfan1/gophkeeper/internal/client"
 
+	crypto "github.com/mgfan1/gophkeeper/internal/crypto"
+
+	io "io"
+
 	iter "iter"
 
 	mock "github.com/stretchr/testify/mock"
@@ -174,6 +178,65 @@ func (_c *mockClient_DeleteRecord_Call) Return(_a0 error) *mockClient_DeleteReco
 }
 
 func (_c *mockClient_DeleteRecord_Call) RunAndReturn(run func(context.Context, string, int64) error) *mockClient_DeleteRecord_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// DownloadFile provides a mock function with given fields: ctx, keys, id, w
+func (_m *mockClient) DownloadFile(ctx context.Context, keys crypto.Keys, id string, w io.Writer) (client.Item, error) {
+	ret := _m.Called(ctx, keys, id, w)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DownloadFile")
+	}
+
+	var r0 client.Item
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, crypto.Keys, string, io.Writer) (client.Item, error)); ok {
+		return rf(ctx, keys, id, w)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, crypto.Keys, string, io.Writer) client.Item); ok {
+		r0 = rf(ctx, keys, id, w)
+	} else {
+		r0 = ret.Get(0).(client.Item)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, crypto.Keys, string, io.Writer) error); ok {
+		r1 = rf(ctx, keys, id, w)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// mockClient_DownloadFile_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DownloadFile'
+type mockClient_DownloadFile_Call struct {
+	*mock.Call
+}
+
+// DownloadFile is a helper method to define mock.On call
+//   - ctx context.Context
+//   - keys crypto.Keys
+//   - id string
+//   - w io.Writer
+func (_e *mockClient_Expecter) DownloadFile(ctx interface{}, keys interface{}, id interface{}, w interface{}) *mockClient_DownloadFile_Call {
+	return &mockClient_DownloadFile_Call{Call: _e.mock.On("DownloadFile", ctx, keys, id, w)}
+}
+
+func (_c *mockClient_DownloadFile_Call) Run(run func(ctx context.Context, keys crypto.Keys, id string, w io.Writer)) *mockClient_DownloadFile_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(crypto.Keys), args[2].(string), args[3].(io.Writer))
+	})
+	return _c
+}
+
+func (_c *mockClient_DownloadFile_Call) Return(_a0 client.Item, _a1 error) *mockClient_DownloadFile_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *mockClient_DownloadFile_Call) RunAndReturn(run func(context.Context, crypto.Keys, string, io.Writer) (client.Item, error)) *mockClient_DownloadFile_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -491,6 +554,71 @@ func (_c *mockClient_UpdateRecord_Call) Return(_a0 int64, _a1 error) *mockClient
 }
 
 func (_c *mockClient_UpdateRecord_Call) RunAndReturn(run func(context.Context, []byte, string, int64, vault.Record) (int64, error)) *mockClient_UpdateRecord_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// UploadFile provides a mock function with given fields: ctx, keys, up
+func (_m *mockClient) UploadFile(ctx context.Context, keys crypto.Keys, up client.FileUpload) (string, int64, error) {
+	ret := _m.Called(ctx, keys, up)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UploadFile")
+	}
+
+	var r0 string
+	var r1 int64
+	var r2 error
+	if rf, ok := ret.Get(0).(func(context.Context, crypto.Keys, client.FileUpload) (string, int64, error)); ok {
+		return rf(ctx, keys, up)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, crypto.Keys, client.FileUpload) string); ok {
+		r0 = rf(ctx, keys, up)
+	} else {
+		r0 = ret.Get(0).(string)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, crypto.Keys, client.FileUpload) int64); ok {
+		r1 = rf(ctx, keys, up)
+	} else {
+		r1 = ret.Get(1).(int64)
+	}
+
+	if rf, ok := ret.Get(2).(func(context.Context, crypto.Keys, client.FileUpload) error); ok {
+		r2 = rf(ctx, keys, up)
+	} else {
+		r2 = ret.Error(2)
+	}
+
+	return r0, r1, r2
+}
+
+// mockClient_UploadFile_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UploadFile'
+type mockClient_UploadFile_Call struct {
+	*mock.Call
+}
+
+// UploadFile is a helper method to define mock.On call
+//   - ctx context.Context
+//   - keys crypto.Keys
+//   - up client.FileUpload
+func (_e *mockClient_Expecter) UploadFile(ctx interface{}, keys interface{}, up interface{}) *mockClient_UploadFile_Call {
+	return &mockClient_UploadFile_Call{Call: _e.mock.On("UploadFile", ctx, keys, up)}
+}
+
+func (_c *mockClient_UploadFile_Call) Run(run func(ctx context.Context, keys crypto.Keys, up client.FileUpload)) *mockClient_UploadFile_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(crypto.Keys), args[2].(client.FileUpload))
+	})
+	return _c
+}
+
+func (_c *mockClient_UploadFile_Call) Return(_a0 string, _a1 int64, _a2 error) *mockClient_UploadFile_Call {
+	_c.Call.Return(_a0, _a1, _a2)
+	return _c
+}
+
+func (_c *mockClient_UploadFile_Call) RunAndReturn(run func(context.Context, crypto.Keys, client.FileUpload) (string, int64, error)) *mockClient_UploadFile_Call {
 	_c.Call.Return(run)
 	return _c
 }
