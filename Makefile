@@ -23,7 +23,7 @@ CLIENT_TARGETS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd6
 
 export MSYS_NO_PATHCONV := 1
 
-.PHONY: proto mocks build build-all test lint check cover certs up down
+.PHONY: proto mocks build build-all test lint check cover test-race certs up down
 
 proto:
 	cd internal/proto && "$(PROTOC)" --go_out=. --go_opt=paths=source_relative --go_opt=default_api_level=API_OPAQUE \
@@ -114,3 +114,10 @@ cover:
 		echo "TEST_DATABASE_DSN is empty: coverage with the database skipped"; \
 	fi; \
 	rm -rf .tmp/cover; exit $$rc
+
+test-race:
+	@test -n "$(DOCKER_DSN)" || { echo "set TEST_DATABASE_DSN: the race run needs the database" >&2; exit 1; }
+	@rm -rf .tmp/race && mkdir -p .tmp/race && git archive "$$(git write-tree)" | tar -x -C .tmp/race
+	@$(DOCKER_GO) --add-host=host.docker.internal:host-gateway -e TEST_DATABASE_DSN="$(DOCKER_DSN)" \
+		-v "$(CURDIR)/.tmp/race":/src -w /src $(GO_IMAGE) go test -race -shuffle=on -count=1 ./...; \
+	rc=$$?; rm -rf .tmp/race; exit $$rc

@@ -3,7 +3,42 @@
 Менеджер паролей: gRPC-сервер с PostgreSQL и консольный клиент под Windows, Linux и macOS. Данные шифрует
 клиент, сервер хранит только шифротекст.
 
-Проект в разработке, разделы README появляются вместе с кодом.
+## Статус отправки
+
+Первая отправка: сервер и всё, на чём стоит клиент.
+
+- Сервер gRPC с PostgreSQL: регистрация и вход по токену JWT, записи с версиями, конфликты двух устройств и
+  безопасные повторы вызовов после таймаута.
+- Шифрование на клиенте: ключи из мастер-пароля через Argon2id и HKDF, записи AES-256-GCM с привязкой к id и
+  типу, файлы кусками по 64 КиБ. Пакет `internal/crypto` готов и покрыт тестами, команды клиента придут следующей
+  отправкой.
+- TLS: сервер принимает только TLS 1.2 и выше, клиентская часть проверяет сертификат по `-ca` или системным
+  корням, отключить проверку нельзя. `certgen` выпускает сертификаты для локального запуска.
+- Запуск сервера с базой через Docker Compose, CI с покрытием, `-race` и сборкой клиента под пять платформ.
+
+Следующая отправка около 20.12: команды клиента `register`, `login`, `add`, `list`, `show`, `edit`, `delete`,
+`download` и передача файлов стримом. До 24.12 по возможности: одноразовые коды OTP, TUI и релиз бинарников по
+тегу.
+
+## Архитектура
+
+```
+cmd/server, cmd/gophkeeper, cmd/certgen   тонкие main
+internal/server            сборка сервера, сигналы, порядок остановки
+  app                      сценарии и порты Users, Items, Hasher, Tokens, Clock
+  storage/postgres         pgx, транзакции, миграции, разбор кодов PostgreSQL
+  grpcapi                  серверы Auth и Vault, перехватчики, перевод ошибок в коды gRPC
+  auth, config             bcrypt и JWT, конфигурация из флагов и окружения
+internal/domain            типы и ошибки сервера, только стандартная библиотека
+internal/crypto            ключи из пароля, шифрование записей и файлов
+internal/client            TLS клиента и токен в вызовах
+internal/account           каноническая форма логина, общая для клиента и сервера
+internal/proto             контракт gRPC и сгенерированный код
+internal/e2e               сквозные тесты: сервер целиком с базой и клиент gRPC
+```
+
+Сценарии в `app` знают только `domain` и порты, хранилище и транспорт друг от друга не зависят, клиентские пакеты
+не импортируют серверные. Эти правила проверяет тест `internal/archtest` по графу `go list -deps -test`.
 
 ## Сборка
 
@@ -93,7 +128,8 @@ make proto
    docker compose logs server
    ```
 
-Сервер слушает `localhost:3200`, клиенту нужен файл `certs/ca.pem`. Остановка: `docker compose down`, вместе с
+Compose публикует порт сервера только на `127.0.0.1:3200`, клиент подключается к `localhost:3200` с файлом
+`certs/ca.pem`. Остановка: `docker compose down`, вместе с
 базой: `docker compose down -v`. Пароль базы задаётся при первом запуске тома, после его смены том нужно удалить
 через `down -v`. Те же шаги выполняют `make certs`, `make up` и `make down`. `.env`, `certs/` и `*.pem` исключены из
 git. На Windows права `0600` у ключа меняют только флаг «только чтение», ключ защищают права NTFS на каталог
@@ -111,7 +147,7 @@ git. На Windows права `0600` у ключа меняют только фл
 | `-jwt-secret-file` | `JWT_SECRET` | обязателен | файл с секретом JWT или сам секрет, не короче 32 байт |
 | `-tls-cert` | `TLS_CERT` | обязателен | файл сертификата TLS |
 | `-tls-key` | `TLS_KEY` | обязателен | файл ключа TLS |
-| `-max-file-size` | `MAX_FILE_SIZE` | `67108864` | предел размера файла в байтах, от 1024 до 1073741824 |
+| `-max-file-size` | `MAX_FILE_SIZE` | `67108864` | предел размера файла в байтах, от 1024 до 1073741824, действует с загрузкой файлов |
 | `-shutdown-timeout` | `SHUTDOWN_TIMEOUT` | `10s` | срок ожидания вызовов при остановке, от `1s` до `5m` |
 | `-log-level` | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` или `error` |
 
@@ -124,12 +160,17 @@ git. На Windows права `0600` у ключа меняют только фл
 stderr строками JSON. Конфигурация, строка подключения, секрет и пути к ключам в лог не попадают. При старте сервер
 ждёт базу до 30 сек, применяет миграции и только потом открывает порт.
 
+Собранный сервер без Compose запускается так, база здесь из контейнера раздела «Тесты и проверки», сертификаты из
+`certgen`:
+
 ```bash
-DATABASE_URI='postgres://gophkeeper:password@localhost:5432/gophkeeper' \
+DATABASE_URI='postgres://postgres:postgres@127.0.0.1:15432/postgres?sslmode=disable' \
 JWT_SECRET="$(openssl rand -hex 32)" \
-TLS_CERT=certs/server.crt TLS_KEY=certs/server.key \
+TLS_CERT=certs/server.pem TLS_KEY=certs/server-key.pem \
 dist/server
 ```
+
+Справку по флагам печатает `dist/server -h`.
 
 Мастер-пароль на сервер не уходит: клиент выводит из него ключ входа, сервер хранит только bcrypt от этого ключа и
 выдаёт токен JWT на 24 часа. Регистрация с занятым логином отвечает «логин занят»: иначе пользователь не узнает,
@@ -181,6 +222,18 @@ dist/server
 в терминале или передать в кодировке UTF-8. Обнуление пароля и ключей в памяти идёт по возможности: строки Go
 неизменяемы, а сборщик мусора копирует данные, поэтому стирание не гарантировано.
 
+## Ограничения
+
+- Клиент работает только онлайн: без сервера записи недоступны, локального кэша нет. Поэтому откат записи
+  злонамеренным сервером клиент не заметит.
+- Смены мастер-пароля и логина нет: обе требуют перешифровать все записи.
+- Регистрация с занятым логином отвечает «логин занят», то есть показывает, что такой логин есть.
+- На Windows права `0600` у файлов меняют только флаг «только чтение», защиту дают права NTFS на каталог
+  пользователя.
+- Сервер видит число записей, их типы, размеры и время изменения.
+- Частоту входа и регистрации по адресу клиента сервер не ограничивает. Вычислений bcrypt идёт не больше, чем ядер,
+  а вызов, который не дождался очереди за 5 сек, получает `Unavailable`.
+
 ## Тесты и проверки
 
 ```bash
@@ -204,8 +257,9 @@ go test ./...
 psql "$TEST_DATABASE_DSN" -Atc "SELECT format('DROP DATABASE %I WITH (FORCE);', datname) FROM pg_database WHERE datname LIKE 'gophkeeper_test_%'" | psql "$TEST_DATABASE_DSN"
 ```
 
-Цель `lint` запускает golangci-lint закреплённой версии, `statictest`, проверку gofmt, `go mod tidy -diff`,
-поиск запрещённых конструкций, `exitcheck` и `godoccheck`. Пути к трём локальным инструментам задают переменные:
+Цель `lint` запускает golangci-lint закреплённой версии через `go run`, `statictest`, проверку gofmt,
+`go mod tidy -diff`, поиск запрещённых конструкций, `exitcheck` и `godoccheck`. `statictest` обязателен, его бинарь
+под свою ОС берётся из релиза `go-autotests` v0.13.9. Пути к трём локальным инструментам задают переменные:
 
 ```bash
 make check STATICTEST=/path/to/statictest EXITCHECK=/path/to/exitcheck GODOCCHECK=/path/to/godoccheck
@@ -224,21 +278,34 @@ make check STATICTEST=/path/to/statictest EXITCHECK=/path/to/exitcheck GODOCCHEC
 
 ```bash
 make cover COVERTEST=/path/to/covertest
+make test-race
 ```
 
-Без `make` те же прогоны выполняются командами `docker`. В Git Bash перед ними нужен `MSYS_NO_PATHCONV=1`, а путь
-для `-v` берётся из `pwd -W`, на Linux и macOS вместо него `pwd`:
+`make test-race` так же выгружает индекс в `.tmp/race` и запускает `go test -race -shuffle=on -count=1 ./...` в
+`golang:1.26` с базой из `TEST_DATABASE_DSN`.
+
+Без `make` те же прогоны выполняются командами `docker`. В Git Bash перед ними нужен `MSYS_NO_PATHCONV=1`, на Linux
+и macOS он ни на что не влияет. Путь для `-v` в Git Bash даёт `pwd -W`, в остальных оболочках `pwd`, подстановка
+в командах выбирает сама:
 
 ```bash
 rm -rf .tmp/cover && mkdir -p .tmp/cover && git archive HEAD | tar -x -C .tmp/cover
-MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W)/.tmp/cover":/src -w /src \
+MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W 2>/dev/null || pwd)/.tmp/cover":/src -w /src \
   -v /path/to/covertest:/usr/local/bin/covertest:ro \
   golang:1.26 sh -c "go mod download && covertest -test.v -test.run='^TestCoverage70$'"
 MSYS_NO_PATHCONV=1 docker run --rm --add-host=host.docker.internal:host-gateway \
   -e TEST_DATABASE_DSN='postgres://postgres:postgres@host.docker.internal:15432/postgres?sslmode=disable' \
-  -v "$(pwd -W)/.tmp/cover":/src -w /src -v /path/to/covertest:/usr/local/bin/covertest:ro \
+  -v "$(pwd -W 2>/dev/null || pwd)/.tmp/cover":/src -w /src -v /path/to/covertest:/usr/local/bin/covertest:ro \
   golang:1.26 sh -c "go mod download && covertest -test.v -test.run='^TestCoverage80$'"
 rm -rf .tmp/cover
 ```
 
-Покрытие на вершине `develop`: 79,9 % без базы и 91,6 % с базой.
+```bash
+rm -rf .tmp/race && mkdir -p .tmp/race && git archive HEAD | tar -x -C .tmp/race
+MSYS_NO_PATHCONV=1 docker run --rm --add-host=host.docker.internal:host-gateway \
+  -e TEST_DATABASE_DSN='postgres://postgres:postgres@host.docker.internal:15432/postgres?sslmode=disable' \
+  -v "$(pwd -W 2>/dev/null || pwd)/.tmp/race":/src -w /src golang:1.26 go test -race -shuffle=on -count=1 ./...
+rm -rf .tmp/race
+```
+
+Покрытие на вершине `develop`: 81,6 % без базы и 91,4 % с базой.

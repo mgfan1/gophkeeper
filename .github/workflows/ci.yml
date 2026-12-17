@@ -14,10 +14,11 @@ concurrency:
 
 env:
   BUILDINFO: github.com/mgfan1/gophkeeper/internal/buildinfo
+  AUTOTESTS_VERSION: v0.13.9
 
 jobs:
-  checks:
-    name: Проверки
+  lint:
+    name: Линтеры
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -25,8 +26,54 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - name: statictest курса
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$AUTOTESTS_VERSION" -R practicum-go-resources/go-autotests -p statictest -D "$RUNNER_TEMP"
+          chmod +x "$RUNNER_TEMP/statictest"
       - run: go vet ./...
-      - run: go test ./...
+      - name: make lint
+        run: make lint STATICTEST="$RUNNER_TEMP/statictest" EXITCHECK=true GODOCCHECK=true
+
+  test:
+    name: Тесты с базой и покрытие
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 30
+    env:
+      TEST_DATABASE_DSN: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Тесты с -race
+        run: go test -race -shuffle=on -count=1 ./...
+      - name: covertest курса
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$AUTOTESTS_VERSION" -R practicum-go-resources/go-autotests -p covertest -D "$RUNNER_TEMP"
+          chmod +x "$RUNNER_TEMP/covertest"
+          go mod download
+      - name: Покрытие с базой
+        run: '"$RUNNER_TEMP/covertest" -test.v -test.run="^TestCoverage80$"'
+      - name: Покрытие без базы
+        env:
+          TEST_DATABASE_DSN: ""
+        run: '"$RUNNER_TEMP/covertest" -test.v -test.run="^TestCoverage70$"'
 
   client:
     name: Клиент на ${{ matrix.os }}
@@ -77,12 +124,19 @@ jobs:
           go-version-file: go.mod
       - name: Клиент
         run: |
-          go build -ldflags "-X $BUILDINFO.Version=$(git describe --tags --always) -X $BUILDINFO.Date=$(date -u +%Y-%m-%dT%H:%M:%SZ) -X $BUILDINFO.Commit=$(git rev-parse --short HEAD)" -o dist/ ./cmd/gophkeeper
+          ext=""
+          if [ "$GOOS" = windows ]; then ext=".exe"; fi
+          go build -trimpath -ldflags "-X $BUILDINFO.Version=$(git describe --tags --always) -X $BUILDINFO.Date=$(date -u +%Y-%m-%dT%H:%M:%SZ) -X $BUILDINFO.Commit=$(git rev-parse --short HEAD)" -o "dist/gophkeeper-$GOOS-$GOARCH$ext" ./cmd/gophkeeper
       - name: Сервер
         if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
-        run: go build -o dist/ ./cmd/server
+        run: go build -trimpath -o dist/ ./cmd/server
       - name: Версия клиента совпадает с коммитом
         if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
         run: |
-          ./dist/gophkeeper version | tee version.txt
+          ./dist/gophkeeper-linux-amd64 version | tee version.txt
           grep -qx "Build commit: $(git rev-parse --short HEAD)" version.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gophkeeper-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/
+          if-no-files-found: error
