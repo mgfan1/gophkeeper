@@ -62,6 +62,21 @@ go build -ldflags "-X $PKG.Version=$(git describe --tags --always --dirty) -X $P
 
 Клиент под linux/amd64, linux/arm64, darwin/amd64, darwin/arm64 и windows/amd64 собирает `make build-all`.
 
+Готовый клиент под те же пять платформ прикладывается к Release каждого тега `v*` вместе с `checksums.txt`.
+Скачивание и проверка на Linux:
+
+```bash
+VERSION=v0.1.0
+curl -LO https://github.com/mgfan1/gophkeeper/releases/download/$VERSION/gophkeeper-linux-amd64
+curl -LO https://github.com/mgfan1/gophkeeper/releases/download/$VERSION/checksums.txt
+sha256sum -c --ignore-missing checksums.txt
+chmod +x gophkeeper-linux-amd64 && ./gophkeeper-linux-amd64 version
+```
+
+Release собирает `.github/workflows/release.yml` без сторонних сборщиков: пять команд `go build` с `-trimpath` и
+версией из тега, проверка `version` у собранного бинаря и `gh release create`. Тег с дефисом, например
+`v0.1.0-rc.1`, становится пререлизом.
+
 ## Версия
 
 ```
