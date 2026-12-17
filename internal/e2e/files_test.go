@@ -167,3 +167,14 @@ func TestUploadStoppedByShutdown(t *testing.T) {
 		assert.Zero(t, chunks, id)
 	}
 }
+
+func TestOTPEndToEnd(t *testing.T) {
+	srv := launch(t, pgtest.DSN(t))
+	d := newDevice(t, srv)
+
+	id := strings.TrimSpace(d.ok(filePassword+"\njbsw y3dp ehpk 3pxp\n", "add", "otp", "-name", "почта", "-issuer", "Почта"))
+	code := strings.TrimSpace(d.ok(filePassword+"\n", "otp", id[:8]))
+	assert.Regexp(t, `^[0-9]{6}$`, code)
+	assert.Contains(t, d.ok(filePassword+"\n", "show", id), "секрет: ********")
+	assert.Contains(t, d.ok(filePassword+"\n", "list", "-type", "otp"), "почта")
+}

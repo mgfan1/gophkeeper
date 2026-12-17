@@ -322,6 +322,7 @@ var protoTypes = map[vault.Type]pb.ItemType{
 	vault.TypeText:  pb.ItemType_ITEM_TYPE_TEXT,
 	vault.TypeCard:  pb.ItemType_ITEM_TYPE_CARD,
 	vault.TypeFile:  pb.ItemType_ITEM_TYPE_FILE,
+	vault.TypeOTP:   pb.ItemType_ITEM_TYPE_OTP,
 }
 
 func protoType(t vault.Type) (pb.ItemType, error) {

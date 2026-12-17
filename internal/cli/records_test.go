@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"iter"
 	"os"
 	"path/filepath"
@@ -241,6 +242,18 @@ func TestAddSecretsAndSession(t *testing.T) {
 			"сервер не ответил вовремя, запись "+idA+" могла сохраниться: проверьте gophkeeper show "+idA)
 	})
 
+	t.Run("обрыв связи на повторе создания", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t)
+		h.loggedIn()
+		h.client.EXPECT().CreateRecord(mock.Anything, mock.Anything, mock.Anything).
+			Return(idA, fmt.Errorf("%w: connection reset", client.ErrUnavailable))
+
+		assert.Equal(t, 1, h.run(testPassword+"\nhunter22\n", "add", "login", "-name", "почта"))
+		assert.Contains(t, h.stderr.String(), "сервер недоступен: connection reset, запись "+idA+" могла сохраниться")
+	})
+
 	t.Run("заметка из файла", func(t *testing.T) {
 		t.Parallel()
 
@@ -412,6 +425,22 @@ func TestShow(t *testing.T) {
 		assert.Equal(t, before, h.stdout.String())
 		assert.Contains(t, before, "номер: 4111111111111111")
 		assert.Contains(t, before, "CVV: 123")
+	})
+
+	t.Run("управляющие символы экранируются", func(t *testing.T) {
+		t.Parallel()
+
+		trap := loginItem(idB, "\x1b[2Jловушка")
+		trap.Record.Note = "строка\nвторая"
+		h := newHarness(t)
+		h.loggedIn()
+		h.client.EXPECT().ListRecords(mock.Anything, mock.Anything, vault.Type("")).Return(itemsOf([]client.Item{trap}, nil))
+
+		require.Equal(t, 0, h.run(testPassword+"\n", "show", idB[:6]))
+		out := h.stdout.String()
+		assert.NotContains(t, out, "\x1b")
+		assert.Contains(t, out, `название: \x1b[2Jловушка`)
+		assert.Contains(t, out, `заметка: строка\nвторая`)
 	})
 
 	t.Run("полный id заглавными", func(t *testing.T) {

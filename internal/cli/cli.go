@@ -97,6 +97,7 @@ func newApp(stdin io.Reader, stdout, stderr io.Writer, d deps) *app {
 	a.commands = []*command{
 		a.registerCommand(), a.loginCommand(), a.logoutCommand(),
 		a.addCommand(), a.listCommand(), a.showCommand(), a.editCommand(), a.deleteCommand(), a.downloadCommand(),
+		a.otpCommand(),
 		a.helpCommand(), a.versionCommand(),
 	}
 	return a

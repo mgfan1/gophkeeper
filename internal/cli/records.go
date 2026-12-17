@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/mgfan1/gophkeeper/internal/client"
+	"github.com/mgfan1/gophkeeper/internal/otp"
 	"github.com/mgfan1/gophkeeper/internal/vault"
 )
 
@@ -24,6 +25,11 @@ type recordFlags struct {
 	holder    *string
 	expiry    *string
 	path      *string
+	issuer    *string
+	account   *string
+	digits    *int
+	period    *int
+	algorithm *string
 	newSecret *bool
 }
 
@@ -32,6 +38,7 @@ var typeFlags = map[vault.Type][]string{
 	vault.TypeText:  {"in"},
 	vault.TypeCard:  {"holder", "expiry", "new-secret"},
 	vault.TypeFile:  {"path"},
+	vault.TypeOTP:   {"issuer", "account", "digits", "period", "algorithm", "new-secret"},
 }
 
 var commonFlags = []string{"name", "note", "note-file"}
@@ -55,6 +62,13 @@ func defineRecordFlags(fs *flag.FlagSet, typ vault.Type, edit bool) *recordFlags
 	}
 	if all || typ == vault.TypeFile {
 		f.path = fs.String("path", "", "файл для загрузки, в edit заменяет содержимое")
+	}
+	if all || typ == vault.TypeOTP {
+		f.issuer = fs.String("issuer", "", "издатель кода, обычно название сервиса")
+		f.account = fs.String("account", "", "аккаунт у издателя")
+		f.digits = fs.Int("digits", otp.Default.Digits, "число цифр кода: 6 или 8")
+		f.period = fs.Int("period", otp.Default.Period, "период смены кода в секундах, от 15 до 120")
+		f.algorithm = fs.String("algorithm", string(otp.Default.Algorithm), "алгоритм: SHA1, SHA256 или SHA512")
 	}
 	if edit {
 		f.newSecret = fs.Bool("new-secret", false, "спросить новый пароль записи или номер и CVV карты")
@@ -102,7 +116,7 @@ func (a *app) addCommand() *command {
 	}
 	return &command{
 		name:    "add",
-		args:    "login|text|card|file [флаги]",
+		args:    "login|text|card|file|otp [флаги]",
 		summary: "новая запись, печатает её id",
 		help:    strings.TrimSuffix(help.String(), "\n"),
 		rawArgs: true,
@@ -131,7 +145,7 @@ func (a *app) parseAdd(args []string) (vault.Type, *recordFlags, error) {
 		return "", nil, asUsageError(err)
 	}
 	if len(positional) == 0 {
-		return "", nil, usageErrorf("укажите тип записи: login, text, card или file")
+		return "", nil, usageErrorf("укажите тип записи: login, text, card, file или otp")
 	}
 	typ, err := vault.ParseType(positional[0])
 	if err != nil {
@@ -187,6 +201,13 @@ func (a *app) add(ctx context.Context, typ vault.Type, f *recordFlags) error {
 			return err
 		}
 	}
+	var params otp.Params
+	if typ == vault.TypeOTP {
+		var err error
+		if params, err = f.otpParams(map[string]bool{"digits": true, "period": true, "algorithm": true}, otp.Default); err != nil {
+			return err
+		}
+	}
 	textFromStdin := typ == vault.TypeText && (*f.in == "" || *f.in == "-")
 	if textFromStdin && *f.noteFile == "-" {
 		return usageErrorf("-note-file - нельзя без -in: stdin занят текстом записи")
@@ -238,6 +259,15 @@ func (a *app) add(ctx context.Context, typ vault.Type, f *recordFlags) error {
 			}
 		}
 		record.Text = &vault.Text{Text: string(text)}
+	case vault.TypeOTP:
+		secret, err := a.otpSecret(ctx)
+		if err != nil {
+			return err
+		}
+		record.OTP = &vault.OTP{
+			Secret: secret, Issuer: *f.issuer, Account: *f.account,
+			Digits: params.Digits, Period: params.Period, Algorithm: string(params.Algorithm),
+		}
 	}
 	if *f.noteFile == "-" {
 		if record.Note, err = a.stdinNote(ctx); err != nil {
@@ -260,8 +290,8 @@ func (a *app) add(ctx context.Context, typ vault.Type, f *recordFlags) error {
 		id, createErr = v.client.CreateRecord(ctx, v.keys.RecordKey, record)
 		return createErr
 	})
-	if errors.Is(err, client.ErrTimeout) && errors.Is(createErr, client.ErrTimeout) && id != "" {
-		return fmt.Errorf("сервер не ответил вовремя, запись %s могла сохраниться: проверьте gophkeeper show %s", id, id)
+	if id != "" && client.MaybeApplied(createErr) && errors.Is(err, createErr) {
+		return fmt.Errorf("%w, запись %s могла сохраниться: проверьте gophkeeper show %s", err, id, id)
 	}
 	if err != nil {
 		return err
@@ -275,6 +305,7 @@ func (a *app) secretField(ctx context.Context, prompt, field string) (string, er
 	if err != nil {
 		return "", err
 	}
+	defer clear(b)
 	if err := checkSecret(field, b); err != nil {
 		return "", err
 	}
@@ -313,7 +344,7 @@ func (a *app) listCommand() *command {
 		name:    "list",
 		summary: "список записей, сначала последние изменённые",
 		setup: func(fs *flag.FlagSet) action {
-			typeName := fs.String("type", "", "только записи этого типа: login, text, card или file")
+			typeName := fs.String("type", "", "только записи этого типа: login, text, card, file или otp")
 			return func(ctx context.Context, args []string) error {
 				if len(args) > 0 {
 					return usageErrorf("лишний аргумент %q", args[0])
@@ -322,7 +353,7 @@ func (a *app) listCommand() *command {
 				if *typeName != "" {
 					var err error
 					if typ, err = vault.ParseType(*typeName); err != nil {
-						return usageErrorf("%v, допустимые типы: login, text, card, file", err)
+						return usageErrorf("%v, допустимые типы: login, text, card, file, otp", err)
 					}
 				}
 				v, err := a.openVault(ctx)
@@ -401,6 +432,9 @@ func (a *app) editCommand() *command {
 					if err := vault.CheckExpiry(*f.expiry); err != nil {
 						return usageErrorf("%v", err)
 					}
+				}
+				if _, err := f.otpParams(set, otp.Default); err != nil {
+					return err
 				}
 				return a.edit(ctx, id, f, set)
 			}
@@ -484,6 +518,25 @@ func (a *app) edit(ctx context.Context, id string, f *recordFlags, set map[strin
 			card.Number, card.CVV = secrets.Number, secrets.CVV
 		}
 		record.Card = &card
+	case vault.TypeOTP:
+		code := *record.OTP
+		params, err := f.otpParams(set, code.Params())
+		if err != nil {
+			return err
+		}
+		code.Digits, code.Period, code.Algorithm = params.Digits, params.Period, string(params.Algorithm)
+		if set["issuer"] {
+			code.Issuer = *f.issuer
+		}
+		if set["account"] {
+			code.Account = *f.account
+		}
+		if *f.newSecret {
+			if code.Secret, err = a.otpSecret(ctx); err != nil {
+				return err
+			}
+		}
+		record.OTP = &code
 	case vault.TypeText:
 		if f.textFromStdin(set) {
 			if text, err = a.in.rest(ctx, "Текст записи"); err != nil {

@@ -118,6 +118,8 @@ func TestRegisterAndLogin(t *testing.T) {
 	require.Error(t, err)
 }
 
+const exampleKey = "JBSWY3DPEHPK3PXP"
+
 func TestRecordRoundTrip(t *testing.T) {
 	t.Parallel()
 
@@ -131,6 +133,7 @@ func TestRecordRoundTrip(t *testing.T) {
 		loginRecord(),
 		{Type: vault.TypeText, Name: "заметка", Text: &vault.Text{Text: "текст"}},
 		{Type: vault.TypeCard, Name: "карта", Card: &vault.Card{Number: "4111111111111111", Holder: "A", Expiry: "12/29"}},
+		{Type: vault.TypeOTP, Name: "второй фактор", OTP: &vault.OTP{Secret: exampleKey, Issuer: "Почта", Digits: 6}},
 	}
 	for _, record := range records {
 		id, err := c.CreateRecord(t.Context(), testRecordKey, record)
@@ -148,7 +151,29 @@ func TestRecordRoundTrip(t *testing.T) {
 	for _, item := range db.items {
 		assert.NotContains(t, string(item.GetData()), "hunter22")
 		assert.NotContains(t, string(item.GetData()), "почта")
+		assert.NotContains(t, string(item.GetData()), exampleKey)
 	}
+	var otpItems int
+	for _, item := range db.items {
+		if item.GetType() == pb.ItemType_ITEM_TYPE_OTP {
+			otpItems++
+		}
+	}
+	assert.Equal(t, 1, otpItems)
+}
+
+func TestListOTPType(t *testing.T) {
+	t.Parallel()
+
+	c, s := startClient(t, time.Second)
+	s.vault.EXPECT().ListItems(mock.MatchedBy(func(req *pb.ListItemsRequest) bool {
+		return req.GetType() == pb.ItemType_ITEM_TYPE_OTP
+	}), mock.Anything).Return(nil)
+
+	items, err := listAll(t.Context(), c, vault.TypeOTP)
+
+	require.NoError(t, err)
+	assert.Empty(t, items)
 }
 
 func TestTokenInMetadata(t *testing.T) {
