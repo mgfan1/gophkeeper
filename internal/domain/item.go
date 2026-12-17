@@ -1,9 +1,6 @@
 package domain
 
-import (
-	"fmt"
-	"time"
-)
+import "time"
 
 // MaxItemData - предел шифротекста записи в байтах.
 const MaxItemData = 64 << 10
@@ -14,7 +11,7 @@ type ItemID string
 // ParseItemID принимает id записи только в канонической форме UUID в нижнем регистре.
 func ParseItemID(s string) (ItemID, error) {
 	if !isCanonicalUUID(s) {
-		return "", fmt.Errorf("%w: id записи не UUID в канонической форме", ErrInvalidArgument)
+		return "", Invalidf("id записи не UUID в канонической форме")
 	}
 	return ItemID(s), nil
 }
@@ -35,18 +32,13 @@ const (
 	ItemOTP ItemType = 5
 )
 
-// Valid сообщает, что тип входит в список известных типов.
-func (t ItemType) Valid() bool {
-	return t >= ItemLogin && t <= ItemOTP
-}
-
 // Item - запись владельца, содержимое которой сервер не видит.
 type Item struct {
-	// ID - id записи.
+	// ID - id записи, его создаёт клиент.
 	ID ItemID
 	// UserID - владелец записи.
 	UserID UserID
-	// Type - тип записи.
+	// Type - тип записи, после создания не меняется.
 	Type ItemType
 	// Data - шифротекст записи.
 	Data []byte
@@ -54,6 +46,6 @@ type Item struct {
 	Version int64
 	// FileSize - размер шифротекста файла у записи типа ItemFile, у остальных 0.
 	FileSize int64
-	// UpdatedAt - время последней правки.
+	// UpdatedAt - время последней правки по часам сервера.
 	UpdatedAt time.Time
 }

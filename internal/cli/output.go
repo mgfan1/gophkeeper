@@ -19,7 +19,7 @@ func (a *app) printList(items []client.Item) error {
 	broken := 0
 	for _, item := range items {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n",
-			item.ID[:idPrefixLen], item.Type, itemName(item), item.UpdatedAt.Local().Format(timeLayout))
+			item.ID[:idPrefixLen], item.Type, itemName(item), item.UpdatedAt.In(a.deps.loc).Format(timeLayout))
 		if item.Err != nil {
 			broken++
 			fmt.Fprintf(a.stderr, "запись %s не расшифровалась: %v\n", item.ID, item.Err)
@@ -47,7 +47,7 @@ func (a *app) printItem(item client.Item, reveal bool) {
 	fmt.Fprintf(w, "тип: %s\n", item.Type)
 	fmt.Fprintf(w, "название: %s\n", r.Name)
 	fmt.Fprintf(w, "версия: %d\n", item.Version)
-	fmt.Fprintf(w, "изменена: %s\n", item.UpdatedAt.Local().Format(timeLayout))
+	fmt.Fprintf(w, "изменена: %s\n", item.UpdatedAt.In(a.deps.loc).Format(timeLayout))
 	fmt.Fprintf(w, "заметка: %s\n", r.Note)
 	switch {
 	case r.Login != nil:

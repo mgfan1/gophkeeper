@@ -323,7 +323,7 @@ func TestList(t *testing.T) {
 		require.Len(t, lines, 2)
 		assert.Equal(t, []string{"ID", "ТИП", "НАЗВАНИЕ", "ИЗМЕНЕНА"}, strings.Fields(lines[0]))
 		assert.Equal(t, []string{"3f2a9c10", "card", "зарплатная"}, strings.Fields(lines[1])[:3])
-		assert.Contains(t, lines[1], testNow.Local().Format("2006-01-02 15:04"))
+		assert.Contains(t, lines[1], "2026-12-17 16:00")
 	})
 
 	t.Run("пустое хранилище", func(t *testing.T) {
@@ -625,4 +625,206 @@ func TestCanceledPasswordPrompt(t *testing.T) {
 	assert.Contains(t, h.stderr.String(), "запрос отменён")
 	assert.True(t, restored)
 	assert.Empty(t, h.dials)
+}
+
+func TestAddArguments(t *testing.T) {
+	t.Parallel()
+
+	t.Run("справка add", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t)
+		for _, flagName := range []string{"-h", "--help"} {
+			require.Equal(t, 0, h.run("", "add", flagName), h.stderr.String())
+			assert.True(t, strings.HasPrefix(h.stdout.String(), "Использование: gophkeeper add"), h.stdout.String())
+		}
+	})
+
+	t.Run("флаги до типа записи", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t)
+		keys := h.loggedIn()
+		var got vault.Record
+		h.expectCreate(keys, &got)
+
+		require.Equal(t, 0, h.run(testPassword+"\nhunter22\n", "add", "-name", "почта", "login", "-username", "alice"),
+			h.stderr.String())
+		assert.Equal(t, "почта", got.Name)
+		assert.Equal(t, "alice", got.Login.Username)
+	})
+
+	t.Run("флаг другого типа", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t)
+		assert.Equal(t, 2, h.run("", "add", "login", "-name", "почта", "-holder", "IVAN"))
+		assert.NotContains(t, h.stderr.String(), "Мастер-пароль")
+	})
+
+	t.Run("второй тип записи", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t)
+		assert.Equal(t, 2, h.run("", "add", "login", "card", "-name", "почта"))
+		assert.Contains(t, h.stderr.String(), `лишний аргумент "card"`)
+	})
+}
+
+func TestAddTextLimits(t *testing.T) {
+	t.Parallel()
+
+	cp1251, err := charmap.Windows1251.NewEncoder().String("заметка")
+	require.NoError(t, err)
+
+	t.Run("ровно 60 КиБ", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t)
+		keys := h.loggedIn()
+		var got vault.Record
+		h.expectCreate(keys, &got)
+
+		require.Equal(t, 0, h.run(testPassword+"\n"+strings.Repeat("x", 61440), "add", "text", "-name", "x"))
+		assert.Len(t, got.Text.Text, 61440)
+	})
+
+	tests := []struct {
+		name  string
+		stdin string
+		args  []string
+		want  string
+	}{
+		{
+			name: "на байт больше 60 КиБ", stdin: testPassword + "\n" + strings.Repeat("x", 61441),
+			args: []string{"add", "text", "-name", "x"}, want: "текст больше 60 КиБ",
+		},
+		{
+			name: "текст из stdin не в UTF-8", stdin: testPassword + "\n" + cp1251,
+			args: []string{"add", "text", "-name", "x"},
+			want: "поле text не в UTF-8, двоичные данные сохраните командой gophkeeper add file",
+		},
+		{
+			name: "заметка из stdin не в UTF-8", stdin: testPassword + "\nhunter22\n" + cp1251,
+			args: []string{"add", "login", "-name", "x", "-note-file", "-"}, want: "поле note не в UTF-8",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t)
+			h.loggedIn()
+			assert.Equal(t, 1, h.run(tt.stdin, tt.args...))
+			assert.Contains(t, h.stderr.String(), tt.want)
+		})
+	}
+}
+
+func TestEditArguments(t *testing.T) {
+	t.Parallel()
+
+	t.Run("текст и заметка из stdin сразу", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t)
+		assert.Equal(t, 2, h.run(testPassword+"\nновый текст\n", "edit", idA, "-in", "-", "-note-file", "-"))
+		assert.Contains(t, h.stderr.String(), "stdin занят текстом записи")
+		assert.NotContains(t, h.stderr.String(), "Мастер-пароль")
+	})
+
+	t.Run("пустое название", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t)
+		assert.Equal(t, 2, h.run(testPassword+"\n", "edit", idA, "-name", ""))
+		assert.Contains(t, h.stderr.String(), "укажите непустое -name")
+	})
+
+	t.Run("пустой -in читает stdin", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t)
+		h.loggedIn()
+		text := client.Item{ID: idA, Type: vault.TypeText, Version: 4, UpdatedAt: testNow,
+			Record: vault.Record{Type: vault.TypeText, Name: "заметка", Note: "оставить", Text: &vault.Text{Text: "старый"}}}
+		h.client.EXPECT().GetRecord(mock.Anything, mock.Anything, idA).Return(text, nil)
+		h.client.EXPECT().UpdateRecord(mock.Anything, mock.Anything, idA, int64(4), mock.MatchedBy(func(r vault.Record) bool {
+			return r.Text.Text == "новый из stdin" && r.Note == "оставить"
+		})).Return(5, nil)
+
+		require.Equal(t, 0, h.run(testPassword+"\nновый из stdin", "edit", idA, "-in", ""), h.stderr.String())
+	})
+}
+
+func TestDeleteBrokenRecord(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	h.loggedIn()
+	broken := client.Item{ID: idA, Type: vault.TypeLogin, Version: 3, Err: crypto.ErrDecrypt}
+	h.client.EXPECT().GetRecord(mock.Anything, mock.Anything, idA).Return(broken, crypto.ErrDecrypt)
+	h.client.EXPECT().DeleteRecord(mock.Anything, idA, int64(3)).Return(nil)
+
+	require.Equal(t, 0, h.run(testPassword+"\n", "delete", idA), h.stderr.String())
+	assert.Equal(t, "запись 3f2a9c10 удалена\n", h.stdout.String())
+}
+
+func TestReloginLimits(t *testing.T) {
+	t.Parallel()
+
+	t.Run("истёкшая сессия и отказ нового токена", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t)
+		keys := h.openSession("expired", testNow.Add(-time.Minute))
+		h.client.EXPECT().Login(mock.Anything, "alice", keys.AuthKey).Return(testGrant, nil).Once()
+		h.client.EXPECT().SetToken("new-token").Once()
+		h.client.EXPECT().ListRecords(mock.Anything, keys.RecordKey, vault.Type("")).
+			Return(itemsOf(nil, client.ErrSessionInvalid)).Once()
+
+		assert.Equal(t, 1, h.run(testPassword+"\n", "list"))
+		assert.Contains(t, h.stderr.String(), "сессия недействительна, выполните gophkeeper login")
+	})
+
+	t.Run("срок истёк во время ввода секретов", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t)
+		keys := h.openSession("token", testNow.Add(time.Minute))
+		h.client.EXPECT().SetToken("token").Once()
+		prompts := 0
+		h.term = &terminal{
+			readPassword: func() ([]byte, error) {
+				prompts++
+				if prompts == 2 {
+					h.now = testNow.Add(2 * time.Minute)
+					return []byte("hunter22"), nil
+				}
+				return []byte(testPassword), nil
+			},
+			saveState: func() (func(), error) { return func() {}, nil },
+		}
+		h.client.EXPECT().Login(mock.Anything, "alice", keys.AuthKey).Return(testGrant, nil).Once()
+		h.client.EXPECT().SetToken("new-token").Once()
+		var got vault.Record
+		h.expectCreate(keys, &got)
+
+		require.Equal(t, 0, h.run("", "add", "login", "-name", "почта"), h.stderr.String())
+		assert.Equal(t, "hunter22", got.Login.Password)
+	})
+
+	t.Run("вход заново не ответил", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t)
+		keys := h.loggedIn()
+		h.client.EXPECT().CreateRecord(mock.Anything, keys.RecordKey, mock.Anything).
+			Return(idA, client.ErrSessionInvalid).Once()
+		h.client.EXPECT().Login(mock.Anything, "alice", keys.AuthKey).Return(client.Grant{}, client.ErrTimeout).Once()
+
+		assert.Equal(t, 1, h.run(testPassword+"\nhunter22\n", "add", "login", "-name", "почта"))
+		assert.Contains(t, h.stderr.String(), "сервер не ответил вовремя")
+		assert.NotContains(t, h.stderr.String(), "могла сохраниться")
+	})
 }

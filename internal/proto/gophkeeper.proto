@@ -26,7 +26,8 @@ service Vault {
   // AlreadyExists, тип ITEM_TYPE_FILE даёт InvalidArgument: файлы сохраняет UploadFile.
   rpc CreateItem(CreateItemRequest) returns (ItemVersion);
   // UpdateItem заменяет данные записи версии expected_version и увеличивает версию на 1.
-  // Другая версия даёт Aborted, запись не найдена даёт NotFound.
+  // Повтор с той же expected_version и теми же данными, пока запись не правили снова,
+  // получает сохранённую версию. Другая версия даёт Aborted, запись не найдена даёт NotFound.
   rpc UpdateItem(UpdateItemRequest) returns (ItemVersion);
   // DeleteItem удаляет запись версии expected_version вместе с файлом. Другая версия даёт
   // Aborted, запись не найдена даёт NotFound.
@@ -36,10 +37,11 @@ service Vault {
   // ListItems отдаёт записи владельца по одной в сообщении, сначала последние изменённые.
   rpc ListItems(ListItemsRequest) returns (stream Item);
   // UploadFile принимает заголовок и куски файла и сохраняет файл целиком или не сохраняет
-  // ничего.
+  // ничего. Занятые места загрузок дают ResourceExhausted, слишком медленная загрузка даёт
+  // DeadlineExceeded.
   rpc UploadFile(stream UploadFileRequest) returns (ItemVersion);
-  // DownloadFile отдаёт запись файла и затем куски одной её версии по порядку. Замена файла
-  // во время скачивания даёт Aborted.
+  // DownloadFile отдаёт запись файла и затем куски одной её версии по порядку. Любая правка
+  // записи файла во время скачивания, в том числе переименование, даёт Aborted.
   rpc DownloadFile(DownloadFileRequest) returns (stream DownloadFileResponse);
 }
 

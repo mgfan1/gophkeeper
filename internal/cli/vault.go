@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/mgfan1/gophkeeper/internal/client"
 	"github.com/mgfan1/gophkeeper/internal/crypto"
@@ -17,10 +18,12 @@ const idPrefixLen = 8
 var errPasswordNotUTF8 = errors.New("мастер-пароль не в UTF-8, введите его в терминале")
 
 type vaultSession struct {
-	client Client
-	keys   crypto.Keys
-	sess   session.Session
-	store  *session.Store
+	client   Client
+	keys     crypto.Keys
+	sess     session.Session
+	store    *session.Store
+	now      func() time.Time
+	relogged bool
 }
 
 func (a *app) store() (*session.Store, error) {
@@ -72,15 +75,15 @@ func (a *app) openVault(ctx context.Context) (*vaultSession, error) {
 	if err != nil {
 		return nil, err
 	}
-	v := &vaultSession{client: c, keys: keys, sess: sess, store: store}
-	if !a.deps.now().Before(sess.ExpiresAt) {
-		if err := v.relogin(ctx); err != nil {
-			_ = c.Close()
-			return nil, err
-		}
+	v := &vaultSession{client: c, keys: keys, sess: sess, store: store, now: a.deps.now}
+	if !v.expired() {
+		c.SetToken(sess.Token)
 		return v, nil
 	}
-	c.SetToken(sess.Token)
+	if err := v.relogin(ctx); err != nil {
+		_ = c.Close()
+		return nil, err
+	}
 	return v, nil
 }
 
@@ -88,7 +91,12 @@ func (v *vaultSession) close() {
 	_ = v.client.Close()
 }
 
+func (v *vaultSession) expired() bool {
+	return !v.now().Before(v.sess.ExpiresAt)
+}
+
 func (v *vaultSession) relogin(ctx context.Context) error {
+	v.relogged = true
 	grant, err := v.client.Login(ctx, v.sess.Login, v.keys.AuthKey)
 	if errors.Is(err, client.ErrBadCredentials) {
 		return client.ErrSessionInvalid
@@ -97,7 +105,7 @@ func (v *vaultSession) relogin(ctx context.Context) error {
 		return err
 	}
 	v.sess.Token, v.sess.ExpiresAt = grant.Token, grant.ExpiresAt
-	if err := v.store.Save(v.sess); err != nil {
+	if err := v.store.Renew(v.sess); err != nil {
 		return err
 	}
 	v.client.SetToken(grant.Token)
@@ -105,8 +113,13 @@ func (v *vaultSession) relogin(ctx context.Context) error {
 }
 
 func (v *vaultSession) do(ctx context.Context, call func() error) error {
+	if v.expired() && !v.relogged {
+		if err := v.relogin(ctx); err != nil {
+			return err
+		}
+	}
 	err := call()
-	if !errors.Is(err, client.ErrSessionInvalid) {
+	if !errors.Is(err, client.ErrSessionInvalid) || v.relogged {
 		return err
 	}
 	if err := v.relogin(ctx); err != nil {
@@ -169,7 +182,7 @@ func itemName(item client.Item) string {
 	if item.Err != nil {
 		return "<не расшифровано>"
 	}
-	return item.Record.Name
+	return vault.Line(item.Record.Name)
 }
 
 func idArg(args []string) (string, error) {

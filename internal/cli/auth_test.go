@@ -13,6 +13,7 @@ import (
 	"golang.org/x/text/encoding/charmap"
 
 	"github.com/mgfan1/gophkeeper/internal/client"
+	"github.com/mgfan1/gophkeeper/internal/session"
 )
 
 var testGrant = client.Grant{Token: "new-token", ExpiresAt: testNow.Add(24 * time.Hour)}
@@ -93,6 +94,20 @@ func TestRegisterHelp(t *testing.T) {
 	assert.Contains(t, h.stdout.String(), "забытый мастер-пароль восстановить нельзя")
 }
 
+func TestHelpForEveryCommand(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"register", "login", "logout", "add", "list", "show", "edit", "delete", "version"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t)
+			require.Equal(t, 0, h.run("", "help", name), h.stderr.String())
+			assert.True(t, strings.HasPrefix(h.stdout.String(), "Использование: gophkeeper "+name), h.stdout.String())
+		})
+	}
+}
+
 func TestLogin(t *testing.T) {
 	t.Parallel()
 
@@ -143,7 +158,7 @@ func TestLoginErrors(t *testing.T) {
 		h.client.EXPECT().Login(mock.Anything, "alice", mock.Anything).Return(testGrant, nil)
 
 		assert.Equal(t, 1, h.run(testPassword+"\n", "login", "-login", "alice"))
-		entries, err := os.ReadDir(h.env[envHome])
+		entries, err := os.ReadDir(h.env[session.EnvHome])
 		require.NoError(t, err)
 		assert.Len(t, entries, 1)
 	})

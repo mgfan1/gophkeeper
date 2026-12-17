@@ -138,3 +138,14 @@ func TestCheckVerifier(t *testing.T) {
 	require.ErrorIs(t, derive(t, "password A 2026", "alice").CheckVerifier(saved[:15]), ErrWrongPassword)
 	require.ErrorIs(t, derive(t, "password A 2026", "alice").CheckVerifier(bytes.Repeat(saved, 2)), ErrWrongPassword)
 }
+
+func TestDeriveKeysRejectsZeroParams(t *testing.T) {
+	t.Parallel()
+
+	for _, params := range []KDFParams{{}, {Time: 1, Memory: 1024}, {Memory: 1024, Threads: 1}} {
+		require.NotPanics(t, func() {
+			_, err := DeriveKeys([]byte("correct horse 1"), "alice", params)
+			require.Error(t, err)
+		}, "%+v", params)
+	}
+}

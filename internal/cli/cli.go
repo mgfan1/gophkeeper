@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"regexp"
 	"time"
 	"unicode/utf8"
 
@@ -31,6 +32,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		},
 		lookupEnv: os.LookupEnv,
 		now:       time.Now,
+		loc:       time.Local,
 		kdf:       crypto.DefaultKDFParams,
 	}
 	if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
@@ -53,6 +55,7 @@ type deps struct {
 	newClient func(addr, caFile string, timeout time.Duration) (Client, error)
 	lookupEnv func(string) (string, bool)
 	now       func() time.Time
+	loc       *time.Location
 	kdf       crypto.KDFParams
 	term      *terminal
 }
@@ -146,13 +149,13 @@ func (a *app) run(ctx context.Context, args []string) (code int) {
 	}
 
 	err := act(ctx, cmdArgs)
-	var usageErr *usageError
+	_, usage := errors.AsType[*usageError](err)
 	switch {
 	case err == nil:
 		return 0
 	case errors.Is(err, flag.ErrHelp):
 		return 0
-	case errors.As(err, &usageErr):
+	case usage:
 		return a.usageFailed(err, cmd.usageLine())
 	default:
 		fmt.Fprintln(a.stderr, err)
@@ -200,8 +203,32 @@ func (a *app) find(name string) *command {
 	return nil
 }
 
+var flagErrors = []struct {
+	re     *regexp.Regexp
+	format string
+}{
+	{regexp.MustCompile(`^flag provided but not defined: (-\S+)$`), "неизвестный флаг %[1]s"},
+	{regexp.MustCompile(`^flag needs an argument: (-\S+)$`), "флагу %[1]s нужно значение"},
+	{regexp.MustCompile(`^invalid (?:boolean )?value (".*") for (?:flag )?(-\S+): `), "неверное значение %[1]s у флага %[2]s"},
+	{regexp.MustCompile(`^bad flag syntax: (.*)$`), "неверная запись флага %[1]s"},
+}
+
+func flagMessage(err error) string {
+	msg := err.Error()
+	for _, e := range flagErrors {
+		if m := e.re.FindStringSubmatch(msg); m != nil {
+			args := make([]any, 0, len(m)-1)
+			for _, g := range m[1:] {
+				args = append(args, g)
+			}
+			return fmt.Sprintf(e.format, args...)
+		}
+	}
+	return msg
+}
+
 func (a *app) usageFailed(err error, usage string) int {
-	fmt.Fprintln(a.stderr, err)
+	fmt.Fprintln(a.stderr, flagMessage(err))
 	fmt.Fprintln(a.stderr, usage)
 	return 2
 }

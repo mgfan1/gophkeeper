@@ -2,7 +2,6 @@ package grpcapi
 
 import (
 	"context"
-	"fmt"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -61,10 +60,10 @@ func (s *AuthServer) Login(ctx context.Context, req *pb.LoginRequest) (*pb.Token
 func checkCredentials(login string, key []byte) (string, error) {
 	canonical, err := account.Canonical(login)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", domain.ErrInvalidArgument, err)
+		return "", &domain.InvalidError{Reason: err.Error()}
 	}
 	if len(key) != authKeyLen {
-		return "", fmt.Errorf("%w: ключ входа должен быть ровно %d байта", domain.ErrInvalidArgument, authKeyLen)
+		return "", domain.Invalidf("ключ входа должен быть ровно %d байта", authKeyLen)
 	}
 	return canonical, nil
 }

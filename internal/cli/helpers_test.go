@@ -25,6 +25,7 @@ const (
 var (
 	testKDF = crypto.KDFParams{Time: 1, Memory: 1024, Threads: 1}
 	testNow = time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	testLoc = time.FixedZone("UTC+7", 7*60*60)
 )
 
 type harness struct {
@@ -46,7 +47,7 @@ func newHarness(t *testing.T) *harness {
 	h := &harness{
 		t:      t,
 		client: newMockClient(t),
-		env:    map[string]string{envHome: t.TempDir()},
+		env:    map[string]string{session.EnvHome: t.TempDir()},
 		now:    testNow,
 	}
 	h.client.EXPECT().Close().Return(nil).Maybe()
@@ -65,6 +66,7 @@ func (h *harness) deps() deps {
 			return v, ok
 		},
 		now:  func() time.Time { return h.now },
+		loc:  testLoc,
 		kdf:  testKDF,
 		term: h.term,
 	}
@@ -81,11 +83,11 @@ func (h *harness) runCtx(ctx context.Context, stdin string, args ...string) int 
 }
 
 func (h *harness) store() *session.Store {
-	return session.NewStore(h.env[envHome])
+	return session.NewStore(h.env[session.EnvHome])
 }
 
 func (h *harness) sessionPath() string {
-	return filepath.Join(h.env[envHome], session.FileName)
+	return filepath.Join(h.env[session.EnvHome], session.FileName)
 }
 
 func (h *harness) keys() crypto.Keys {

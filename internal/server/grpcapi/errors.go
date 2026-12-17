@@ -3,6 +3,7 @@ package grpcapi
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -35,7 +36,12 @@ func toStatus(ctx context.Context, err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, domain.ErrInvalidArgument):
-		return status.Error(codes.InvalidArgument, err.Error())
+		record(ctx, err)
+		msg := err.Error()
+		if i := strings.Index(msg, domain.ErrInvalidArgument.Error()); i > 0 {
+			msg = msg[i:]
+		}
+		return status.Error(codes.InvalidArgument, msg)
 	case errors.Is(err, domain.ErrBadCredentials):
 		return status.Error(codes.Unauthenticated, badLoginMessage)
 	case errors.Is(err, domain.ErrUnauthenticated):
@@ -55,10 +61,14 @@ func toStatus(ctx context.Context, err error) error {
 	case errors.Is(err, context.DeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, deadlineMessage)
 	default:
-		if c := callFrom(ctx); c != nil {
-			c.err = err
-		}
+		record(ctx, err)
 		return status.Error(codes.Internal, internalMessage)
+	}
+}
+
+func record(ctx context.Context, err error) {
+	if c := callFrom(ctx); c != nil {
+		c.err = err
 	}
 }
 

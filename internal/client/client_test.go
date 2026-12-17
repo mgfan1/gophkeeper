@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -271,62 +272,82 @@ func (l *lostFirst) call(ctx context.Context, data []byte) bool {
 	return first
 }
 
+func (l *lostFirst) snapshot() (int, [][]byte) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.calls, l.data
+}
+
 func TestRetryAfterLostResponse(t *testing.T) {
 	t.Parallel()
 
 	t.Run("создание", func(t *testing.T) {
-		c, s := startClient(t, time.Second)
-		var lost lostFirst
-		var ids []string
-		s.vault.EXPECT().CreateItem(mock.Anything, mock.Anything).
-			RunAndReturn(func(ctx context.Context, req *pb.CreateItemRequest) (*pb.ItemVersion, error) {
-				ids = append(ids, req.GetId())
-				if lost.call(ctx, req.GetData()) {
-					return nil, ctx.Err()
-				}
-				return pb.ItemVersion_builder{Id: req.GetId(), Version: 1}.Build(), nil
-			})
+		synctest.Test(t, func(t *testing.T) {
+			c, s := startClient(t, time.Second)
+			var lost lostFirst
+			var mu sync.Mutex
+			var ids []string
+			s.vault.EXPECT().CreateItem(mock.Anything, mock.Anything).
+				RunAndReturn(func(ctx context.Context, req *pb.CreateItemRequest) (*pb.ItemVersion, error) {
+					mu.Lock()
+					ids = append(ids, req.GetId())
+					mu.Unlock()
+					if lost.call(ctx, req.GetData()) {
+						return nil, ctx.Err()
+					}
+					return pb.ItemVersion_builder{Id: req.GetId(), Version: 1}.Build(), nil
+				})
 
-		id, err := c.CreateRecord(t.Context(), testRecordKey, loginRecord())
+			id, err := c.CreateRecord(t.Context(), testRecordKey, loginRecord())
 
-		require.NoError(t, err)
-		require.Equal(t, 2, lost.calls)
-		assert.Equal(t, []string{id, id}, ids)
-		assert.Equal(t, lost.data[0], lost.data[1])
+			require.NoError(t, err)
+			calls, data := lost.snapshot()
+			require.Equal(t, 2, calls)
+			assert.Equal(t, data[0], data[1])
+			mu.Lock()
+			defer mu.Unlock()
+			assert.Equal(t, []string{id, id}, ids)
+		})
 	})
 
 	t.Run("правка", func(t *testing.T) {
-		c, s := startClient(t, time.Second)
-		var lost lostFirst
-		s.vault.EXPECT().UpdateItem(mock.Anything, mock.Anything).
-			RunAndReturn(func(ctx context.Context, req *pb.UpdateItemRequest) (*pb.ItemVersion, error) {
-				if lost.call(ctx, req.GetData()) {
-					return nil, ctx.Err()
-				}
-				return pb.ItemVersion_builder{Id: req.GetId(), Version: 2}.Build(), nil
-			})
+		synctest.Test(t, func(t *testing.T) {
+			c, s := startClient(t, time.Second)
+			var lost lostFirst
+			s.vault.EXPECT().UpdateItem(mock.Anything, mock.Anything).
+				RunAndReturn(func(ctx context.Context, req *pb.UpdateItemRequest) (*pb.ItemVersion, error) {
+					if lost.call(ctx, req.GetData()) {
+						return nil, ctx.Err()
+					}
+					return pb.ItemVersion_builder{Id: req.GetId(), Version: 2}.Build(), nil
+				})
 
-		version, err := c.UpdateRecord(t.Context(), testRecordKey, vault.NewItemID(), 1, loginRecord())
+			version, err := c.UpdateRecord(t.Context(), testRecordKey, vault.NewItemID(), 1, loginRecord())
 
-		require.NoError(t, err)
-		assert.Equal(t, int64(2), version)
-		require.Equal(t, 2, lost.calls)
-		assert.Equal(t, lost.data[0], lost.data[1])
+			require.NoError(t, err)
+			assert.Equal(t, int64(2), version)
+			calls, data := lost.snapshot()
+			require.Equal(t, 2, calls)
+			assert.Equal(t, data[0], data[1])
+		})
 	})
 
 	t.Run("удаление", func(t *testing.T) {
-		c, s := startClient(t, time.Second)
-		var lost lostFirst
-		s.vault.EXPECT().DeleteItem(mock.Anything, mock.Anything).
-			RunAndReturn(func(ctx context.Context, _ *pb.DeleteItemRequest) (*pb.DeleteItemResponse, error) {
-				if lost.call(ctx, nil) {
-					return nil, ctx.Err()
-				}
-				return nil, status.Error(codes.NotFound, "запись не найдена")
-			})
+		synctest.Test(t, func(t *testing.T) {
+			c, s := startClient(t, time.Second)
+			var lost lostFirst
+			s.vault.EXPECT().DeleteItem(mock.Anything, mock.Anything).
+				RunAndReturn(func(ctx context.Context, _ *pb.DeleteItemRequest) (*pb.DeleteItemResponse, error) {
+					if lost.call(ctx, nil) {
+						return nil, ctx.Err()
+					}
+					return nil, status.Error(codes.NotFound, "запись не найдена")
+				})
 
-		require.NoError(t, c.DeleteRecord(t.Context(), vault.NewItemID(), 1))
-		assert.Equal(t, 2, lost.calls)
+			require.NoError(t, c.DeleteRecord(t.Context(), vault.NewItemID(), 1))
+			calls, _ := lost.snapshot()
+			assert.Equal(t, 2, calls)
+		})
 	})
 
 	t.Run("удаление без записи", func(t *testing.T) {
@@ -338,21 +359,126 @@ func TestRetryAfterLostResponse(t *testing.T) {
 	})
 
 	t.Run("срок истёк", func(t *testing.T) {
-		c, s := startClient(t, 500*time.Millisecond)
+		synctest.Test(t, func(t *testing.T) {
+			c, s := startClient(t, 500*time.Millisecond)
+			var calls atomic.Int32
+			s.vault.EXPECT().CreateItem(mock.Anything, mock.Anything).
+				RunAndReturn(func(ctx context.Context, _ *pb.CreateItemRequest) (*pb.ItemVersion, error) {
+					calls.Add(1)
+					<-ctx.Done()
+					return nil, ctx.Err()
+				})
+
+			id, err := c.CreateRecord(t.Context(), testRecordKey, loginRecord())
+
+			require.ErrorIs(t, err, ErrTimeout)
+			assert.True(t, vault.ValidItemID(id))
+			assert.Equal(t, int32(2), calls.Load())
+		})
+	})
+}
+
+func TestRetryPolicyByMethod(t *testing.T) {
+	t.Parallel()
+
+	unavailable := status.Error(codes.Unavailable, "restart")
+
+	t.Run("удаление без повтора по Unavailable", func(t *testing.T) {
+		t.Parallel()
+
+		c, s := startClient(t, 5*time.Second)
+		s.vault.EXPECT().DeleteItem(mock.Anything, mock.Anything).Return(nil, unavailable).Once()
+
+		require.ErrorIs(t, c.DeleteRecord(t.Context(), vault.NewItemID(), 1), ErrUnavailable)
+	})
+
+	t.Run("чтение с тремя попытками", func(t *testing.T) {
+		t.Parallel()
+
+		c, s := startClient(t, 5*time.Second)
+		db := &stored{items: map[string]*pb.Item{}}
+		s.vault.EXPECT().CreateItem(mock.Anything, mock.Anything).RunAndReturn(db.create)
+		id, err := c.CreateRecord(t.Context(), testRecordKey, loginRecord())
+		require.NoError(t, err)
+		s.vault.EXPECT().GetItem(mock.Anything, mock.Anything).Return(nil, unavailable).Twice()
+		s.vault.EXPECT().GetItem(mock.Anything, mock.Anything).RunAndReturn(db.get).Once()
+
+		item, err := c.GetRecord(t.Context(), testRecordKey, id)
+
+		require.NoError(t, err)
+		assert.Equal(t, "почта", item.Record.Name)
+	})
+
+	t.Run("чтение без повтора после срока", func(t *testing.T) {
+		t.Parallel()
+
+		c, s := startClient(t, 300*time.Millisecond)
 		var calls atomic.Int32
-		s.vault.EXPECT().CreateItem(mock.Anything, mock.Anything).
-			RunAndReturn(func(ctx context.Context, _ *pb.CreateItemRequest) (*pb.ItemVersion, error) {
+		s.vault.EXPECT().GetItem(mock.Anything, mock.Anything).
+			RunAndReturn(func(ctx context.Context, _ *pb.GetItemRequest) (*pb.Item, error) {
 				calls.Add(1)
 				<-ctx.Done()
 				return nil, ctx.Err()
 			})
 
-		id, err := c.CreateRecord(t.Context(), testRecordKey, loginRecord())
+		_, err := c.GetRecord(t.Context(), testRecordKey, vault.NewItemID())
 
 		require.ErrorIs(t, err, ErrTimeout)
-		assert.True(t, vault.ValidItemID(id))
-		assert.Equal(t, int32(2), calls.Load())
+		assert.Equal(t, int32(1), calls.Load())
 	})
+}
+
+func TestUpdateRecordChecksID(t *testing.T) {
+	t.Parallel()
+
+	c, s := startClient(t, time.Second)
+	id := vault.NewItemID()
+	s.vault.EXPECT().UpdateItem(mock.Anything, mock.Anything).
+		Return(pb.ItemVersion_builder{Id: "\x1b]52;c;" + id[8:], Version: 2}.Build(), nil)
+
+	_, err := c.UpdateRecord(t.Context(), testRecordKey, id, 1, loginRecord())
+
+	require.ErrorIs(t, err, ErrBadID)
+	assert.NotContains(t, err.Error(), "\x1b")
+}
+
+func TestRetryRejectedAfterTimeout(t *testing.T) {
+	t.Parallel()
+
+	c, s := startClient(t, 500*time.Millisecond)
+	var calls atomic.Int32
+	s.vault.EXPECT().CreateItem(mock.Anything, mock.Anything).
+		RunAndReturn(func(ctx context.Context, _ *pb.CreateItemRequest) (*pb.ItemVersion, error) {
+			if calls.Add(1) == 1 {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return nil, status.Error(codes.Unauthenticated, "сессия недействительна, выполните gophkeeper login")
+		})
+
+	id, err := c.CreateRecord(t.Context(), testRecordKey, loginRecord())
+
+	require.ErrorIs(t, err, ErrTimeout, "исход первой попытки неизвестен, вход заново создал бы дубль")
+	assert.True(t, vault.ValidItemID(id))
+	assert.Equal(t, int32(2), calls.Load())
+}
+
+func TestGetRecordKeepsIDOnDecryptError(t *testing.T) {
+	t.Parallel()
+
+	c, s := startClient(t, time.Second)
+	db := &stored{items: map[string]*pb.Item{}}
+	s.vault.EXPECT().CreateItem(mock.Anything, mock.Anything).RunAndReturn(db.create)
+	s.vault.EXPECT().GetItem(mock.Anything, mock.Anything).RunAndReturn(db.get)
+	id, err := c.CreateRecord(t.Context(), testRecordKey, loginRecord())
+	require.NoError(t, err)
+
+	item, err := c.GetRecord(t.Context(), make([]byte, 32), id)
+
+	require.ErrorIs(t, err, crypto.ErrDecrypt)
+	assert.Equal(t, id, item.ID)
+	assert.Equal(t, int64(1), item.Version)
+	assert.Equal(t, vault.TypeLogin, item.Type)
 }
 
 func TestNewRejectsBadSettings(t *testing.T) {

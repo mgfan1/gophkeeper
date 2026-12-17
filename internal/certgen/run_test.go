@@ -114,10 +114,18 @@ func TestRunBadFlags(t *testing.T) {
 		assert.NotEmpty(t, stderr, name)
 	}
 	_, _, stderr := run("-bogus")
+	assert.Contains(t, stderr, "certgen: неизвестный флаг -bogus")
+	assert.Contains(t, stderr, "Использование: certgen [флаги]")
 	assert.Contains(t, stderr, "-out")
+	assert.NotContains(t, stderr, "flag provided")
+	assert.NotContains(t, stderr, "Usage of")
 
-	code, _, _ := run("-h")
+	_, _, stderr = run("-days", "abc")
+	assert.Contains(t, stderr, `неверное значение "abc" у флага -days`)
+
+	code, _, stderr := run("-h")
 	assert.Equal(t, 0, code)
+	assert.Contains(t, stderr, "Использование: certgen [флаги]")
 }
 
 func TestIssueValidRejectsZeroValidity(t *testing.T) {

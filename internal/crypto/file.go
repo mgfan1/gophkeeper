@@ -32,7 +32,7 @@ var errTooManyChunks = errors.New("файл больше 2^32 кусков")
 func NewFileKey(fileRootKey []byte, id string) (key, salt []byte, err error) {
 	salt = make([]byte, FileSaltSize)
 	if _, err := rand.Read(salt); err != nil {
-		return nil, nil, fmt.Errorf("file salt: %w", err)
+		return nil, nil, fmt.Errorf("соль файла: %w", err)
 	}
 	key, err = FileKey(fileRootKey, salt, id)
 	if err != nil {
@@ -51,7 +51,7 @@ func FileKey(fileRootKey, salt []byte, id string) ([]byte, error) {
 	}
 	key, err := hkdf.Key(sha256.New, fileRootKey, salt, infoFilePrefix+id, keySize)
 	if err != nil {
-		return nil, fmt.Errorf("derive file key: %w", err)
+		return nil, fmt.Errorf("ключ файла: %w", err)
 	}
 	return key, nil
 }
@@ -59,6 +59,10 @@ func FileKey(fileRootKey, salt []byte, id string) ([]byte, error) {
 // SealChunks читает r кусками по ChunkSize и отдаёт их запечатанными, последний кусок узнаёт чтением вперёд.
 func SealChunks(fileKey []byte, r io.Reader) iter.Seq2[[]byte, error] {
 	return func(yield func([]byte, error) bool) {
+		if r == nil {
+			yield(nil, errors.New("нет источника кусков"))
+			return
+		}
 		aead, err := chunkAEAD(fileKey)
 		if err != nil {
 			yield(nil, err)
@@ -93,6 +97,9 @@ func SealChunks(fileKey []byte, r io.Reader) iter.Seq2[[]byte, error] {
 
 // OpenChunks открывает куски по порядку и пишет в w открытый текст каждого куска только после его проверки.
 func OpenChunks(fileKey []byte, chunks iter.Seq2[[]byte, error], w io.Writer) error {
+	if chunks == nil || w == nil {
+		return errors.New("нет кусков или приёмника открытого текста")
+	}
 	aead, err := chunkAEAD(fileKey)
 	if err != nil {
 		return err
@@ -130,7 +137,7 @@ func openChunk(aead cipher.AEAD, sealed []byte, index uint32, last bool, w io.Wr
 		return ErrDecrypt
 	}
 	if _, err := w.Write(plaintext); err != nil {
-		return fmt.Errorf("write file: %w", err)
+		return fmt.Errorf("запись файла: %w", err)
 	}
 	return nil
 }
@@ -141,7 +148,7 @@ func readChunk(r io.Reader, buf []byte) (int, error) {
 		return n, nil
 	}
 	if err != nil {
-		return n, fmt.Errorf("read file: %w", err)
+		return n, fmt.Errorf("чтение файла: %w", err)
 	}
 	return n, nil
 }
@@ -149,7 +156,7 @@ func readChunk(r io.Reader, buf []byte) (int, error) {
 func chunkAEAD(key []byte) (cipher.AEAD, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return nil, fmt.Errorf("file key: %w", err)
+		return nil, fmt.Errorf("ключ файла: %w", err)
 	}
 	return cipher.NewGCM(block)
 }

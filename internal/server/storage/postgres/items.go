@@ -13,9 +13,10 @@ import (
 )
 
 const (
-	listBatch   = 100
-	lockTimeout = "SET LOCAL lock_timeout = '3s'"
-	itemColumns = "id, user_id, type, data, version, file_size, updated_at"
+	rollbackTimeout = 5 * time.Second
+	listBatch       = 100
+	lockTimeout     = "SET LOCAL lock_timeout = '3s'"
+	itemColumns     = "id, user_id, type, data, version, file_size, updated_at"
 )
 
 // CreateItem сохраняет запись с версией 1, повтор с теми же типом и данными тоже возвращает 1.
@@ -114,17 +115,17 @@ func (s *Storage) DeleteItem(ctx context.Context, userID domain.UserID, id domai
 func (s *Storage) Item(ctx context.Context, userID domain.UserID, id domain.ItemID) (domain.Item, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT `+itemColumns+` FROM items WHERE id = $1 AND user_id = $2`, string(id), string(userID))
-	if err == nil {
-		var item domain.Item
-		item, err = pgx.CollectExactlyOneRow(rows, scanItem)
-		if err == nil {
-			return item, nil
-		}
+	if err != nil {
+		return domain.Item{}, itemError(ctx, "item", id, err)
 	}
+	item, err := pgx.CollectExactlyOneRow(rows, scanItem)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Item{}, fmt.Errorf("item id=%s: %w", id, domain.ErrNotFound)
 	}
-	return domain.Item{}, itemError(ctx, "item", id, err)
+	if err != nil {
+		return domain.Item{}, itemError(ctx, "item", id, err)
+	}
+	return item, nil
 }
 
 // Items отдаёт записи владельца пачками от последних изменённых, тип 0 значит все типы.
@@ -177,9 +178,11 @@ func (s *Storage) itemsAfter(ctx context.Context, userID domain.UserID, typ doma
 func scanItem(row pgx.CollectableRow) (domain.Item, error) {
 	var item domain.Item
 	var id, userID string
-	err := row.Scan(&id, &userID, &item.Type, &item.Data, &item.Version, &item.FileSize, &item.UpdatedAt)
+	if err := row.Scan(&id, &userID, &item.Type, &item.Data, &item.Version, &item.FileSize, &item.UpdatedAt); err != nil {
+		return domain.Item{}, err
+	}
 	item.ID, item.UserID = domain.ItemID(id), domain.UserID(userID)
-	return item, err
+	return item, nil
 }
 
 func (s *Storage) inTx(ctx context.Context, fn func(tx pgx.Tx) error) (err error) {
@@ -188,7 +191,9 @@ func (s *Storage) inTx(ctx context.Context, fn func(tx pgx.Tx) error) (err error
 		return err
 	}
 	defer func() {
-		if rbErr := tx.Rollback(context.WithoutCancel(ctx)); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
+		rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+		defer cancel()
+		if rbErr := tx.Rollback(rbCtx); rbErr != nil && !errors.Is(rbErr, pgx.ErrTxClosed) {
 			err = errors.Join(err, rbErr)
 		}
 	}()

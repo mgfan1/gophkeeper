@@ -18,6 +18,7 @@ func TestToStatus(t *testing.T) {
 	t.Parallel()
 
 	internal := errors.New("dial tcp 10.0.0.5:5432: connection refused")
+	checkErr := fmt.Errorf("upload file: save file id=42: %w: запись не файл", domain.ErrInvalidArgument)
 	tests := []struct {
 		name     string
 		err      error
@@ -27,9 +28,10 @@ func TestToStatus(t *testing.T) {
 	}{
 		{
 			name:     "ошибка проверки",
-			err:      fmt.Errorf("%w: id не UUID", domain.ErrInvalidArgument),
+			err:      checkErr,
 			wantCode: codes.InvalidArgument,
-			wantText: "id не UUID",
+			wantText: "неверный запрос: запись не файл",
+			recorded: checkErr,
 		},
 		{
 			name:     "неверный вход",

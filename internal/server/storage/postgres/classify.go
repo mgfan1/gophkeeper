@@ -18,8 +18,8 @@ const (
 )
 
 func classify(ctx context.Context, err error) (errKind, error) {
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	if !ok {
 		return kindOther, err
 	}
 	switch pgErr.Code {

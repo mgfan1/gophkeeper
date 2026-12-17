@@ -62,7 +62,7 @@ func OpenRecord(recordKey []byte, id, typ string, sealed []byte) ([]byte, error)
 func recordAEAD(key []byte) (cipher.AEAD, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return nil, fmt.Errorf("record key: %w", err)
+		return nil, fmt.Errorf("ключ записи: %w", err)
 	}
 	return cipher.NewGCMWithRandomNonce(block)
 }

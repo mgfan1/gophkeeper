@@ -63,6 +63,10 @@ type Keys struct {
 
 // DeriveKeys выводит ключи из мастер-пароля и логина, срез password не меняет.
 func DeriveKeys(password []byte, login string, params KDFParams) (Keys, error) {
+	if params.Time < 1 || params.Threads < 1 {
+		return Keys{}, fmt.Errorf("параметры Argon2id: число проходов %d и потоков %d должны быть не меньше 1",
+			params.Time, params.Threads)
+	}
 	if !utf8.Valid(password) {
 		return Keys{}, ErrPasswordNotUTF8
 	}
@@ -92,7 +96,7 @@ func DeriveKeys(password []byte, login string, params KDFParams) (Keys, error) {
 		{&keys.Verifier, infoVerify, verifierSize},
 	} {
 		if *k.dst, err = hkdf.Key(sha256.New, master, nil, k.info, k.size); err != nil {
-			return Keys{}, fmt.Errorf("derive %s: %w", k.info, err)
+			return Keys{}, fmt.Errorf("вывод ключа %s: %w", k.info, err)
 		}
 	}
 	return keys, nil

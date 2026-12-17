@@ -20,7 +20,7 @@ const (
 // ErrExists - один из файлов выпуска уже есть в каталоге.
 var ErrExists = errors.New("файл уже существует")
 
-// WriteFiles пишет сертификаты и ключ сервера в каталог dir и не трогает каталог, если там есть хоть один из файлов.
+// WriteFiles пишет сертификаты и ключ сервера в каталог dir, не трогает каталог, если там есть хоть один из файлов, и убирает свои файлы при сбое записи.
 func (b *Bundle) WriteFiles(dir string) error {
 	files := []struct {
 		name string
@@ -36,16 +36,22 @@ func (b *Bundle) WriteFiles(dir string) error {
 		if _, err := os.Lstat(path); err == nil {
 			return fmt.Errorf("%s: %w", path, ErrExists)
 		} else if !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("check %s: %w", path, err)
+			return fmt.Errorf("проверка %s: %w", path, err)
 		}
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("create %s: %w", dir, err)
+		return fmt.Errorf("создание каталога %s: %w", dir, err)
 	}
+	var written []string
 	for _, f := range files {
-		if err := writeNew(filepath.Join(dir, f.name), f.data, f.perm); err != nil {
+		path := filepath.Join(dir, f.name)
+		if err := writeNew(path, f.data, f.perm); err != nil {
+			for _, p := range written {
+				_ = os.Remove(p)
+			}
 			return err
 		}
+		written = append(written, path)
 	}
 	return nil
 }
@@ -56,14 +62,15 @@ func writeNew(path string, data []byte, perm os.FileMode) error {
 		return fmt.Errorf("%s: %w", path, ErrExists)
 	}
 	if err != nil {
-		return fmt.Errorf("create %s: %w", path, err)
+		return fmt.Errorf("создание %s: %w", path, err)
 	}
-	if _, err := file.Write(data); err != nil {
-		_ = file.Close()
-		return fmt.Errorf("write %s: %w", path, err)
+	_, err = file.Write(data)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
 	}
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("close %s: %w", path, err)
+	if err != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("запись %s: %w", path, err)
 	}
 	return nil
 }

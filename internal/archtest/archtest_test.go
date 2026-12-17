@@ -60,6 +60,12 @@ var rules = []rule{
 		codeOnly: true,
 	},
 	{
+		why:      "flagtext использует только стандартную библиотеку",
+		owner:    is("internal/flagtext"),
+		bans:     func(dep string) bool { return !isStd(dep) },
+		codeOnly: true,
+	},
+	{
 		why:      "app зависит только от domain и стандартной библиотеки",
 		owner:    is("internal/server/app"),
 		bans:     func(dep string) bool { return !isStd(dep) && dep != module+"/internal/domain" },

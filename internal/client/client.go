@@ -48,7 +48,7 @@ var (
 
 // Grant - токен сессии и время, после которого он недействителен.
 type Grant struct {
-	// Token - токен сессии.
+	// Token - токен сессии JWT.
 	Token string
 	// ExpiresAt - время истечения токена.
 	ExpiresAt time.Time
@@ -56,13 +56,13 @@ type Grant struct {
 
 // Item - запись с сервера, расшифрованная клиентом.
 type Item struct {
-	// ID - id записи.
+	// ID - id записи в канонической форме UUID.
 	ID string
-	// Type - тип записи.
+	// Type - тип записи, пустой, если сервер прислал неизвестный тип.
 	Type vault.Type
 	// Version - версия записи на сервере.
 	Version int64
-	// UpdatedAt - время последней правки.
+	// UpdatedAt - время последней правки по часам сервера.
 	UpdatedAt time.Time
 	// Record - открытый текст записи, пустой, если Err не nil.
 	Record vault.Record
@@ -149,11 +149,11 @@ func (c *Client) CreateRecord(ctx context.Context, recordKey []byte, record vaul
 	id := vault.NewItemID()
 	sealed, err := seal(recordKey, id, record)
 	if err != nil {
-		return "", err
+		return id, err
 	}
 	typ, err := protoType(record.Type)
 	if err != nil {
-		return "", err
+		return id, err
 	}
 	req := pb.CreateItemRequest_builder{Id: id, Type: typ, Data: sealed}.Build()
 	resp, err := retryOnTimeout(ctx, c.timeout, func(ctx context.Context) (*pb.ItemVersion, error) {
@@ -204,7 +204,7 @@ func (c *Client) DeleteRecord(ctx context.Context, id string, expected int64) er
 	return fromStatus(pb.Vault_DeleteItem_FullMethodName, err)
 }
 
-// GetRecord получает запись по id и открывает её с этим же id.
+// GetRecord получает запись по id и открывает её, при ошибке открытия id, тип и версия остаются в Item.
 func (c *Client) GetRecord(ctx context.Context, recordKey []byte, id string) (Item, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
@@ -219,10 +219,7 @@ func (c *Client) GetRecord(ctx context.Context, recordKey []byte, id string) (It
 		return Item{}, ErrForeignItem
 	}
 	item := open(recordKey, resp)
-	if item.Err != nil {
-		return Item{}, item.Err
-	}
-	return item, nil
+	return item, item.Err
 }
 
 // ListRecords отдаёт записи владельца, тип "" значит все, ошибка расшифровки записи лежит в Item.Err.
@@ -268,18 +265,20 @@ func (c *Client) ListRecords(ctx context.Context, recordKey []byte, typ vault.Ty
 }
 
 func retryOnTimeout[T any](ctx context.Context, timeout time.Duration, call func(context.Context) (T, error)) (T, error) {
-	var resp T
-	var err error
-	for attempt := range 2 {
-		callCtx, cancel := context.WithTimeout(ctx, timeout)
-		resp, err = call(callCtx)
-		cancel()
-		timedOut := errors.Is(fromStatus("", err), ErrTimeout) && ctx.Err() == nil
-		if err == nil || !timedOut || attempt == 1 {
-			break
-		}
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	resp, err := call(callCtx)
+	cancel()
+	if err == nil || !errors.Is(fromStatus("", err), ErrTimeout) || ctx.Err() != nil {
+		return resp, err
 	}
-	return resp, err
+
+	callCtx, cancel = context.WithTimeout(ctx, timeout)
+	defer cancel()
+	retried, retryErr := call(callCtx)
+	if errors.Is(fromStatus("", retryErr), ErrSessionInvalid) {
+		return resp, err
+	}
+	return retried, retryErr
 }
 
 func seal(recordKey []byte, id string, record vault.Record) ([]byte, error) {

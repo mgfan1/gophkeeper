@@ -57,6 +57,41 @@ func TestFromStatus(t *testing.T) {
 	require.ErrorIs(t, fromStatus("", errors.New("dial tcp")), ErrUnavailable)
 }
 
+func TestUnavailableCauses(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		msg  string
+		want string
+	}{
+		{name: "чужой сертификат", msg: "authentication handshake: x509: certificate signed by unknown authority",
+			want: "сертификат сервера не прошёл проверку"},
+		{name: "соединение отклонено", msg: "dial tcp 127.0.0.1:1: connectex: No connection could be made because the target machine actively refused it.",
+			want: "сервер отклонил соединение"},
+		{name: "нет хоста", msg: "dial tcp: lookup nohost.test: no such host", want: "адрес сервера не найден"},
+		{name: "прочее", msg: "connection reset by peer", want: "connection reset by peer"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := fromStatus(pb.Vault_GetItem_FullMethodName, status.Error(codes.Unavailable, tt.msg))
+			require.ErrorIs(t, err, ErrUnavailable)
+			assert.Contains(t, err.Error(), tt.want)
+		})
+	}
+}
+
+func TestMaybeApplied(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, MaybeApplied(ErrTimeout))
+	assert.True(t, MaybeApplied(fmt.Errorf("%w: connection reset", ErrUnavailable)))
+	assert.True(t, MaybeApplied(ErrCanceled))
+	assert.False(t, MaybeApplied(ErrConflict))
+	assert.False(t, MaybeApplied(nil))
+}
+
 func TestServerTextSanitized(t *testing.T) {
 	t.Parallel()
 

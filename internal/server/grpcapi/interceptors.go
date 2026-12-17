@@ -76,12 +76,12 @@ func logCall(ctx context.Context, logger *slog.Logger, method string, start time
 	if c.userID != "" {
 		attrs = append(attrs, slog.String("user_id", c.userID))
 	}
+	if c.err != nil {
+		attrs = append(attrs, slog.String("error", c.err.Error()))
+	}
 	level := slog.LevelInfo
 	if code == codes.Internal || code == codes.Unknown {
 		level = slog.LevelError
-		if c.err != nil {
-			attrs = append(attrs, slog.String("error", c.err.Error()))
-		}
 	}
 	logger.LogAttrs(ctx, level, "вызов", attrs...)
 }

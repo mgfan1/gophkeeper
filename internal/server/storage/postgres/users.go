@@ -26,14 +26,14 @@ func (s *Storage) CreateUser(ctx context.Context, user domain.User) error {
 	_, err := s.pool.Exec(ctx,
 		`INSERT INTO users (id, login, auth_hash, created_at) VALUES ($1, $2, $3, $4)`,
 		string(user.ID), user.Login, user.AuthHash, user.CreatedAt)
-	if err == nil {
-		return nil
+	if err != nil {
+		kind, err := classify(ctx, err)
+		if kind == kindUnique {
+			return fmt.Errorf("create user: login=%s: %w", user.Login, domain.ErrAlreadyExists)
+		}
+		return fmt.Errorf("create user: %w", err)
 	}
-	kind, err := classify(ctx, err)
-	if kind == kindUnique {
-		return fmt.Errorf("create user: login=%s: %w", user.Login, domain.ErrAlreadyExists)
-	}
-	return fmt.Errorf("create user: %w", err)
+	return nil
 }
 
 // UserByLogin возвращает пользователя по логину, неизвестный логин даёт domain.ErrNotFound.

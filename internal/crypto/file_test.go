@@ -250,3 +250,13 @@ func TestChunkErrors(t *testing.T) {
 type errWriter struct{ err error }
 
 func (w errWriter) Write([]byte) (int, error) { return 0, w.err }
+
+func TestChunksWithoutSource(t *testing.T) {
+	t.Parallel()
+
+	key := make([]byte, 32)
+	for _, err := range SealChunks(key, nil) {
+		require.Error(t, err)
+	}
+	require.Error(t, OpenChunks(key, nil, io.Discard))
+}

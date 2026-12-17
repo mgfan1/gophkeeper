@@ -29,9 +29,9 @@ var (
 	// ErrConflict - запись изменили на другом устройстве.
 	ErrConflict = errors.New("запись изменили на другом устройстве, повторите команду")
 	// ErrBusy - запись в этот момент меняет другое устройство.
-	ErrBusy = errors.New("запись сейчас меняется на другом устройстве, повторите позже")
+	ErrBusy = errors.New(pb.BusyMessage)
 	// ErrTooManyUploads - сервер уже принимает слишком много файлов.
-	ErrTooManyUploads = errors.New("слишком много одновременных загрузок, повторите позже")
+	ErrTooManyUploads = errors.New(pb.UploadsMessage)
 	// ErrTooLarge - размер больше допустимого на сервере.
 	ErrTooLarge = errors.New("размер больше допустимого")
 	// ErrTimeout - сервер не ответил за срок вызова.
@@ -62,7 +62,7 @@ func fromStatus(method string, err error) error {
 	}
 	st, ok := status.FromError(err)
 	if !ok {
-		return fmt.Errorf("%w: %s", ErrUnavailable, sanitize(err.Error()))
+		return unavailable(err.Error())
 	}
 	switch st.Code() {
 	case codes.Unauthenticated:
@@ -78,12 +78,12 @@ func fromStatus(method string, err error) error {
 	case codes.NotFound:
 		return ErrNotFound
 	case codes.Aborted:
-		if st.Message() == ErrBusy.Error() {
+		if st.Message() == pb.BusyMessage {
 			return ErrBusy
 		}
 		return ErrConflict
 	case codes.ResourceExhausted:
-		if st.Message() == ErrTooManyUploads.Error() {
+		if st.Message() == pb.UploadsMessage {
 			return ErrTooManyUploads
 		}
 		return ErrTooLarge
@@ -92,12 +92,37 @@ func fromStatus(method string, err error) error {
 	case codes.Canceled:
 		return ErrCanceled
 	case codes.Unavailable:
-		return fmt.Errorf("%w: %s", ErrUnavailable, sanitize(st.Message()))
+		return unavailable(st.Message())
 	case codes.InvalidArgument:
 		return fmt.Errorf("%w: %s", ErrRejected, sanitize(st.Message()))
 	default:
 		return ErrInternal
 	}
+}
+
+var unavailableCauses = []struct {
+	marker string
+	text   string
+}{
+	{marker: "x509", text: "сертификат сервера не прошёл проверку, проверьте файл CA и адрес сервера"},
+	{marker: "tls:", text: "не удалось установить соединение TLS"},
+	{marker: "refused", text: "сервер отклонил соединение, проверьте адрес и что сервер запущен"},
+	{marker: "no such host", text: "адрес сервера не найден"},
+	{marker: "i/o timeout", text: "сервер не отвечает по этому адресу"},
+}
+
+func unavailable(text string) error {
+	for _, c := range unavailableCauses {
+		if strings.Contains(text, c.marker) {
+			return fmt.Errorf("%w: %s", ErrUnavailable, c.text)
+		}
+	}
+	return fmt.Errorf("%w: %s", ErrUnavailable, sanitize(text))
+}
+
+// MaybeApplied сообщает, что по ошибке нельзя понять, применил ли сервер вызов: ответ мог не дойти.
+func MaybeApplied(err error) bool {
+	return errors.Is(err, ErrTimeout) || errors.Is(err, ErrUnavailable) || errors.Is(err, ErrCanceled)
 }
 
 func sanitize(s string) string {

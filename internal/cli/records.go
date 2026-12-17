@@ -70,6 +70,10 @@ func (f *recordFlags) checkNote(set map[string]bool) error {
 	return nil
 }
 
+func (f *recordFlags) textFromStdin(set map[string]bool) bool {
+	return set["in"] && (*f.in == "" || *f.in == "-")
+}
+
 func (f *recordFlags) noteFromFile() (string, error) {
 	if *f.noteFile == "" || *f.noteFile == "-" {
 		return *f.note, nil
@@ -99,37 +103,54 @@ func (a *app) addCommand() *command {
 		rawArgs: true,
 		setup: func(*flag.FlagSet) action {
 			return func(ctx context.Context, args []string) error {
-				if len(args) == 0 {
-					return usageErrorf("укажите тип записи: login, text или card")
-				}
-				typ, err := vault.ParseType(args[0])
-				if err != nil {
-					return usageErrorf("%v", err)
-				}
-				fs := flag.NewFlagSet("add "+string(typ), flag.ContinueOnError)
-				fs.SetOutput(io.Discard)
-				f := defineRecordFlags(fs, typ, false)
-				rest, err := parseInterspersed(fs, args[1:])
-				if errors.Is(err, flag.ErrHelp) {
-					fmt.Fprintf(a.stdout, "Использование: %s add %s [флаги]\n\nФлаги:\n", programName, typ)
-					fs.SetOutput(a.stdout)
-					fs.PrintDefaults()
-					return flag.ErrHelp
-				}
-				var usageErr *usageError
-				if err != nil && !errors.As(err, &usageErr) {
-					return usageErrorf("%v", err)
-				}
+				typ, f, err := a.parseAdd(args)
 				if err != nil {
 					return err
-				}
-				if len(rest) > 0 {
-					return usageErrorf("лишний аргумент %q", rest[0])
 				}
 				return a.add(ctx, typ, f)
 			}
 		},
 	}
+}
+
+func (a *app) parseAdd(args []string) (vault.Type, *recordFlags, error) {
+	probe := flag.NewFlagSet("add", flag.ContinueOnError)
+	probe.SetOutput(io.Discard)
+	defineRecordFlags(probe, "", false)
+	positional, err := parseInterspersed(probe, args)
+	if errors.Is(err, flag.ErrHelp) {
+		a.printCommandHelp(a.find("add"))
+		return "", nil, flag.ErrHelp
+	}
+	if err != nil {
+		return "", nil, asUsageError(err)
+	}
+	if len(positional) == 0 {
+		return "", nil, usageErrorf("укажите тип записи: login, text или card")
+	}
+	typ, err := vault.ParseType(positional[0])
+	if err != nil {
+		return "", nil, usageErrorf("%v", err)
+	}
+
+	fs := flag.NewFlagSet("add "+string(typ), flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	f := defineRecordFlags(fs, typ, false)
+	rest, err := parseInterspersed(fs, args)
+	if err != nil {
+		return "", nil, asUsageError(err)
+	}
+	if len(rest) > 1 {
+		return "", nil, usageErrorf("лишний аргумент %q", rest[1])
+	}
+	return typ, f, nil
+}
+
+func asUsageError(err error) error {
+	if _, ok := errors.AsType[*usageError](err); ok {
+		return err
+	}
+	return usageErrorf("%v", err)
 }
 
 func (a *app) add(ctx context.Context, typ vault.Type, f *recordFlags) error {
@@ -194,7 +215,7 @@ func (a *app) add(ctx context.Context, typ vault.Type, f *recordFlags) error {
 		record.Card = &card
 	case vault.TypeText:
 		if textFromStdin {
-			if text, err = a.in.rest(); err != nil {
+			if text, err = a.in.rest(ctx, "Текст записи"); err != nil {
 				return err
 			}
 			if err := checkText("text", text); err != nil {
@@ -204,17 +225,18 @@ func (a *app) add(ctx context.Context, typ vault.Type, f *recordFlags) error {
 		record.Text = &vault.Text{Text: string(text)}
 	}
 	if *f.noteFile == "-" {
-		if record.Note, err = a.stdinNote(); err != nil {
+		if record.Note, err = a.stdinNote(ctx); err != nil {
 			return err
 		}
 	}
 
 	var id string
-	err = v.do(ctx, func() (err error) {
-		id, err = v.client.CreateRecord(ctx, v.keys.RecordKey, record)
-		return err
+	var createErr error
+	err = v.do(ctx, func() error {
+		id, createErr = v.client.CreateRecord(ctx, v.keys.RecordKey, record)
+		return createErr
 	})
-	if errors.Is(err, client.ErrTimeout) && id != "" {
+	if errors.Is(err, client.ErrTimeout) && errors.Is(createErr, client.ErrTimeout) && id != "" {
 		return fmt.Errorf("сервер не ответил вовремя, запись %s могла сохраниться: проверьте gophkeeper show %s", id, id)
 	}
 	if err != nil {
@@ -254,8 +276,8 @@ func (a *app) cardSecrets(ctx context.Context) (vault.Card, error) {
 	return vault.Card{Number: number, CVV: cvv}, nil
 }
 
-func (a *app) stdinNote() (string, error) {
-	b, err := a.in.rest()
+func (a *app) stdinNote(ctx context.Context) (string, error) {
+	b, err := a.in.rest(ctx, "Заметка")
 	if err != nil {
 		return "", err
 	}
@@ -345,6 +367,12 @@ func (a *app) editCommand() *command {
 				if err := f.checkNote(set); err != nil {
 					return err
 				}
+				if set["name"] && *f.name == "" {
+					return usageErrorf("укажите непустое -name")
+				}
+				if f.textFromStdin(set) && *f.noteFile == "-" {
+					return usageErrorf("-note-file - нельзя вместе с -in -: stdin занят текстом записи")
+				}
 				if set["expiry"] {
 					if err := vault.CheckExpiry(*f.expiry); err != nil {
 						return usageErrorf("%v", err)
@@ -358,7 +386,7 @@ func (a *app) editCommand() *command {
 
 func (a *app) edit(ctx context.Context, id string, f *recordFlags, set map[string]bool) error {
 	var text []byte
-	if set["in"] && *f.in != "-" {
+	if set["in"] && !f.textFromStdin(set) {
 		var err error
 		if text, err = readTextFile(*f.in); err != nil {
 			return fmt.Errorf("-in: %w", err)
@@ -426,8 +454,8 @@ func (a *app) edit(ctx context.Context, id string, f *recordFlags, set map[strin
 		}
 		record.Card = &card
 	case vault.TypeText:
-		if set["in"] && *f.in == "-" {
-			if text, err = a.in.rest(); err != nil {
+		if f.textFromStdin(set) {
+			if text, err = a.in.rest(ctx, "Текст записи"); err != nil {
 				return err
 			}
 			if err := checkText("text", text); err != nil {
@@ -439,7 +467,7 @@ func (a *app) edit(ctx context.Context, id string, f *recordFlags, set map[strin
 		}
 	}
 	if *f.noteFile == "-" {
-		if record.Note, err = a.stdinNote(); err != nil {
+		if record.Note, err = a.stdinNote(ctx); err != nil {
 			return err
 		}
 	}

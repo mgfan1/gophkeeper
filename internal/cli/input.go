@@ -18,6 +18,7 @@ const maxText = 60 << 10
 var (
 	errNoInput      = errors.New("ввод закончился раньше, чем ожидалось")
 	errTextTooLarge = errors.New("текст больше 60 КиБ")
+	errLineTooLong  = errors.New("строка ввода длиннее 4 КиБ")
 )
 
 type terminal struct {
@@ -36,6 +37,9 @@ func newInput(stdin io.Reader, prompt io.Writer, t *terminal) *input {
 }
 
 func (in *input) secret(ctx context.Context, prompt string) ([]byte, error) {
+	if ctx.Err() != nil {
+		return nil, client.ErrCanceled
+	}
 	fmt.Fprint(in.prompt, prompt)
 	if in.term == nil {
 		defer fmt.Fprintln(in.prompt)
@@ -45,40 +49,57 @@ func (in *input) secret(ctx context.Context, prompt string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("терминал: %w", err)
 	}
+	secret, err := readOrCancel(ctx, in.term.readPassword)
+	if errors.Is(err, client.ErrCanceled) {
+		restore()
+	}
+	if errors.Is(err, io.EOF) {
+		err = errNoInput
+	}
+	fmt.Fprintln(in.prompt)
+	return secret, err
+}
+
+func readOrCancel(ctx context.Context, read func() ([]byte, error)) ([]byte, error) {
 	type result struct {
-		secret []byte
-		err    error
+		b   []byte
+		err error
 	}
 	done := make(chan result, 1)
 	go func() {
-		secret, err := in.term.readPassword()
-		done <- result{secret, err}
+		b, err := read()
+		done <- result{b, err}
 	}()
 	select {
 	case r := <-done:
-		fmt.Fprintln(in.prompt)
-		return r.secret, r.err
+		return r.b, r.err
 	case <-ctx.Done():
-		restore()
-		fmt.Fprintln(in.prompt)
 		return nil, client.ErrCanceled
 	}
 }
 
 func (in *input) line() ([]byte, error) {
-	b, err := in.r.ReadBytes('\n')
+	b, err := in.r.ReadSlice('\n')
+	defer clear(b)
+	if errors.Is(err, bufio.ErrBufferFull) {
+		return nil, errLineTooLong
+	}
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("чтение ввода: %w", err)
 	}
 	if errors.Is(err, io.EOF) && len(b) == 0 {
 		return nil, errNoInput
 	}
-	b = bytes.TrimSuffix(b, []byte("\n"))
-	return bytes.TrimSuffix(b, []byte("\r")), nil
+	line := bytes.TrimSuffix(b, []byte("\n"))
+	return bytes.Clone(bytes.TrimSuffix(line, []byte("\r"))), nil
 }
 
-func (in *input) rest() ([]byte, error) {
-	return readLimited(in.r)
+func (in *input) rest(ctx context.Context, what string) ([]byte, error) {
+	if in.term == nil {
+		return readLimited(in.r)
+	}
+	fmt.Fprintf(in.prompt, "%s, конец ввода Ctrl+D, в Windows Ctrl+Z и Enter:\n", what)
+	return readOrCancel(ctx, func() ([]byte, error) { return readLimited(in.r) })
 }
 
 func readLimited(r io.Reader) ([]byte, error) {

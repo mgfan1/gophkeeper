@@ -2,7 +2,6 @@ package account
 
 import (
 	"errors"
-	"fmt"
 	"regexp"
 	"strings"
 )
@@ -16,7 +15,7 @@ var loginPattern = regexp.MustCompile(`^[a-z0-9._-]{3,64}$`)
 func Canonical(login string) (string, error) {
 	canonical := strings.ToLower(strings.TrimSpace(login))
 	if !loginPattern.MatchString(canonical) {
-		return "", fmt.Errorf("%w: %q", ErrInvalidLogin, login)
+		return "", ErrInvalidLogin
 	}
 	return canonical, nil
 }

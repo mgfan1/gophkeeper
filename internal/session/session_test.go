@@ -118,3 +118,41 @@ func TestDir(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(config, "gophkeeper"), dir)
 }
+
+func TestRenewKeepsOtherSession(t *testing.T) {
+	t.Parallel()
+
+	alice := Session{Server: "localhost:3200", Login: "alice", Token: "old", Verifier: []byte("v"), ExpiresAt: time.Now()}
+	renewed := alice
+	renewed.Token = "new"
+
+	t.Run("та же сессия", func(t *testing.T) {
+		t.Parallel()
+		store := NewStore(t.TempDir())
+		require.NoError(t, store.Save(alice))
+		require.NoError(t, store.Renew(renewed))
+		got, err := store.Load()
+		require.NoError(t, err)
+		assert.Equal(t, "new", got.Token)
+	})
+
+	t.Run("вошли другим логином", func(t *testing.T) {
+		t.Parallel()
+		store := NewStore(t.TempDir())
+		bob := alice
+		bob.Login, bob.Token = "bob", "bob-token"
+		require.NoError(t, store.Save(bob))
+		require.NoError(t, store.Renew(renewed))
+		got, err := store.Load()
+		require.NoError(t, err)
+		assert.Equal(t, "bob-token", got.Token)
+	})
+
+	t.Run("вышли", func(t *testing.T) {
+		t.Parallel()
+		store := NewStore(t.TempDir())
+		require.NoError(t, store.Renew(renewed))
+		_, err := store.Load()
+		require.ErrorIs(t, err, ErrNoSession)
+	})
+}

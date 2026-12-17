@@ -102,7 +102,7 @@ func TestRunRejectsSecretFlag(t *testing.T) {
 
 	require.Error(t, err)
 	line := logs.next(t, "ошибка конфигурации")
-	assert.Contains(t, line["error"], "flag provided but not defined: -jwt-secret")
+	assert.Contains(t, line["error"], "неизвестный флаг -jwt-secret")
 }
 
 func TestRunHelp(t *testing.T) {

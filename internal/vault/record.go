@@ -37,25 +37,25 @@ var (
 type Login struct {
 	// Username - логин на сайте или в сервисе.
 	Username string `json:"username"`
-	// Password - пароль.
+	// Password - пароль в открытом виде, на сервер уходит только внутри шифротекста.
 	Password string `json:"password"`
-	// URL - адрес сайта.
+	// URL - адрес сайта, формат не проверяется.
 	URL string `json:"url"`
 }
 
 // Text - данные записи с произвольным текстом.
 type Text struct {
-	// Text - сам текст.
+	// Text - текст в UTF-8.
 	Text string `json:"text"`
 }
 
 // Record - запись владельца в открытом виде, заполнен ровно один блок данных по типу.
 type Record struct {
-	// Type - тип записи.
+	// Type - тип записи, задаёт, какой блок данных заполнен.
 	Type Type
-	// Name - название записи.
+	// Name - название записи, не может быть пустым.
 	Name string
-	// Note - заметка.
+	// Note - заметка в свободной форме, может быть пустой.
 	Note string
 	// Login - данные записи типа login.
 	Login *Login
@@ -97,7 +97,7 @@ func Marshal(r Record) ([]byte, error) {
 		V: FormatVersion, Type: r.Type, Name: r.Name, Note: r.Note, Login: r.Login, Text: r.Text, Card: r.Card,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("encode record: %w", err)
+		return nil, fmt.Errorf("кодирование записи: %w", err)
 	}
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }

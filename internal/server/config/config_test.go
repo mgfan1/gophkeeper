@@ -174,7 +174,7 @@ func TestParseErrors(t *testing.T) {
 		{
 			name: "секрет флагом",
 			args: []string{"-jwt-secret", "abc"},
-			want: []string{"flag provided but not defined: -jwt-secret"},
+			want: []string{"неизвестный флаг -jwt-secret"},
 		},
 		{name: "размер на байт меньше нижней границы", env: map[string]string{"MAX_FILE_SIZE": "1023"}, want: []string{"MAX_FILE_SIZE"}},
 		{name: "размер на байт больше верхней границы", env: map[string]string{"MAX_FILE_SIZE": "1073741825"}, want: []string{"MAX_FILE_SIZE"}},

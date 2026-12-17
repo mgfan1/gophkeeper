@@ -71,7 +71,7 @@ func TestRun(t *testing.T) {
 			name:         "неизвестный флаг",
 			args:         []string{"-verbose", "version"},
 			wantCode:     2,
-			wantStderr:   []string{"flag provided but not defined: -verbose", "Использование: gophkeeper"},
+			wantStderr:   []string{"неизвестный флаг -verbose", "Использование: gophkeeper"},
 			wantNoStdout: true,
 		},
 		{

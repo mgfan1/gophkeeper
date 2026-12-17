@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"fmt"
 	"time"
 )
 
@@ -43,7 +42,7 @@ func NewUserID() UserID {
 // ParseUserID принимает id только в канонической форме UUID в нижнем регистре.
 func ParseUserID(s string) (UserID, error) {
 	if !isCanonicalUUID(s) {
-		return "", fmt.Errorf("%w: id пользователя не UUID в канонической форме", ErrInvalidArgument)
+		return "", Invalidf("id пользователя не UUID в канонической форме")
 	}
 	return UserID(s), nil
 }

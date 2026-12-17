@@ -10,7 +10,6 @@ const (
 	envServer  = "GOPHKEEPER_SERVER"
 	envCA      = "GOPHKEEPER_CA"
 	envTimeout = "GOPHKEEPER_TIMEOUT"
-	envHome    = "GOPHKEEPER_HOME"
 )
 
 type globalFlags struct {

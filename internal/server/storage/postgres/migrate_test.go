@@ -1,13 +1,17 @@
 package postgres_test
 
 import (
+	"context"
+	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/mgfan1/gophkeeper/internal/domain"
 	"github.com/mgfan1/gophkeeper/internal/pgtest"
 	"github.com/mgfan1/gophkeeper/internal/server/storage/postgres"
 )
@@ -95,4 +99,36 @@ func TestMigrateEmptySet(t *testing.T) {
 
 	require.NoError(t, postgres.Migrate(t.Context(), pool, fstest.MapFS{}))
 	assert.False(t, tableExists(t, pool, "schema_migrations"))
+}
+
+func TestMigrateWithoutCreateReleasesPool(t *testing.T) {
+	t.Parallel()
+
+	dsn := pgtest.EmptyDSN(t)
+	admin, err := pgxpool.New(t.Context(), dsn)
+	require.NoError(t, err)
+	t.Cleanup(admin.Close)
+	role := "gophkeeper_no_create_" + strings.ReplaceAll(string(domain.NewUserID())[:8], "-", "")
+	_, err = admin.Exec(t.Context(), "CREATE ROLE "+role+" LOGIN PASSWORD 'no-create'")
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = admin.Exec(context.WithoutCancel(t.Context()), "DROP ROLE IF EXISTS "+role) })
+
+	cfg, err := pgxpool.ParseConfig(dsn)
+	require.NoError(t, err)
+	cfg.ConnConfig.User, cfg.ConnConfig.Password = role, "no-create"
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	require.NoError(t, err)
+
+	require.Error(t, postgres.Migrate(t.Context(), pool, testMigrations()))
+
+	closed := make(chan struct{})
+	go func() {
+		pool.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		require.Fail(t, "pool.Close ждёт соединение, которое занял мигратор")
+	}
 }

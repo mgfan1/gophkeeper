@@ -13,6 +13,8 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	"github.com/mgfan1/gophkeeper/internal/flagtext"
 )
 
 const (
@@ -40,7 +42,7 @@ type Config struct {
 	JWTSecret []byte
 	// Certificate - сертификат и ключ TLS сервера.
 	Certificate tls.Certificate
-	// MaxFileSize - предел размера файла в байтах.
+	// MaxFileSize - предел размера шифротекста файла в байтах.
 	MaxFileSize int64
 	// ShutdownTimeout - срок ожидания обработчиков при остановке.
 	ShutdownTimeout time.Duration
@@ -79,7 +81,10 @@ func Usage(w io.Writer) {
 func Parse(args []string, getenv func(string) string) (Config, error) {
 	flags := newFlagSet()
 	if err := flags.Parse(args); err != nil {
-		return Config{}, err
+		if errors.Is(err, flag.ErrHelp) {
+			return Config{}, err
+		}
+		return Config{}, errors.New(flagtext.Message(err))
 	}
 	flagValue := func(name string) *string {
 		v := flags.Lookup(name).Value.String()
@@ -89,7 +94,8 @@ func Parse(args []string, getenv func(string) string) (Config, error) {
 	certFile, keyFile, fileSize := flagValue("tls-cert"), flagValue("tls-key"), flagValue("max-file-size")
 	shutdown, logLevel := flagValue("shutdown-timeout"), flagValue("log-level")
 	if flags.NArg() > 0 {
-		return Config{}, fmt.Errorf("лишние аргументы: %q", flags.Args())
+		return Config{}, fmt.Errorf("лишние аргументы командной строки: %d, значения не выводятся, чтобы в лог не попал секрет",
+			flags.NArg())
 	}
 
 	pick := func(flagName string, flagValue *string, env string) value {
@@ -205,8 +211,7 @@ func loadCertificate(cert, key value) (tls.Certificate, error) {
 func readFile(source, path string) ([]byte, error) {
 	data, err := os.ReadFile(path) //nolint:gosec // путь к файлу задаёт оператор сервера
 	if err != nil {
-		var pathErr *fs.PathError
-		if errors.As(err, &pathErr) {
+		if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
 			err = pathErr.Err
 		}
 		return nil, fmt.Errorf("%s: %w", source, err)

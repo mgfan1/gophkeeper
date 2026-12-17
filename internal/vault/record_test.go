@@ -43,19 +43,24 @@ func TestRecordRoundTrip(t *testing.T) {
 func TestMarshalRejectsShape(t *testing.T) {
 	t.Parallel()
 
-	tests := map[string]Record{
-		"нет блока":         {Type: TypeLogin, Name: "почта"},
-		"два блока":         {Type: TypeLogin, Name: "почта", Login: &Login{}, Text: &Text{}},
-		"блок другого типа": {Type: TypeLogin, Name: "почта", Text: &Text{Text: "x"}},
-		"нет названия":      {Type: TypeText, Text: &Text{Text: "x"}},
-		"неизвестный тип":   {Type: "photo", Name: "x", Text: &Text{}},
+	tests := map[string]struct {
+		record Record
+		want   string
+	}{
+		"нет блока":         {Record{Type: TypeLogin, Name: "почта"}, "ровно один блок данных login"},
+		"два блока":         {Record{Type: TypeLogin, Name: "почта", Login: &Login{}, Text: &Text{}}, "ровно один блок"},
+		"блок другого типа": {Record{Type: TypeLogin, Name: "почта", Text: &Text{Text: "x"}}, "ровно один блок"},
+		"нет названия":      {Record{Type: TypeText, Text: &Text{Text: "x"}}, "у записи нет названия"},
+		"неизвестный тип":   {Record{Type: "photo", Name: "x", Text: &Text{}}, `неизвестный тип записи "photo"`},
 		"неверная карта": {
-			Type: TypeCard, Name: "x", Card: &Card{Number: "4111111111111112", Holder: "A", Expiry: "12/29"},
+			Record{Type: TypeCard, Name: "x", Card: &Card{Number: "4111111111111112", Holder: "A", Expiry: "12/29"}},
+			"проверку Луна",
 		},
 	}
-	for name, record := range tests {
-		_, err := Marshal(record)
+	for name, tt := range tests {
+		_, err := Marshal(tt.record)
 		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), tt.want, name)
 	}
 }
 
@@ -109,7 +114,7 @@ func TestUnmarshalRejects(t *testing.T) {
 	broken := map[string]string{
 		"нет блока":    `{"v":1,"type":"login","name":"почта"}`,
 		"два блока":    `{"v":1,"type":"login","name":"почта","login":{},"text":{"text":"x"}}`,
-		"нет названия": `{"v":1,"type":"text","text":{"text":"x"}}`,
+		"нет названия": `{"v":1,"type":"login","login":{"username":"a"}}`,
 		"не JSON":      `{"v":1,`,
 		"без версии":   `{"type":"text","name":"x","text":{"text":"x"}}`,
 	}

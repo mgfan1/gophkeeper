@@ -194,7 +194,8 @@ type VaultClient interface {
 	// AlreadyExists, тип ITEM_TYPE_FILE даёт InvalidArgument: файлы сохраняет UploadFile.
 	CreateItem(ctx context.Context, in *CreateItemRequest, opts ...grpc.CallOption) (*ItemVersion, error)
 	// UpdateItem заменяет данные записи версии expected_version и увеличивает версию на 1.
-	// Другая версия даёт Aborted, запись не найдена даёт NotFound.
+	// Повтор с той же expected_version и теми же данными, пока запись не правили снова,
+	// получает сохранённую версию. Другая версия даёт Aborted, запись не найдена даёт NotFound.
 	UpdateItem(ctx context.Context, in *UpdateItemRequest, opts ...grpc.CallOption) (*ItemVersion, error)
 	// DeleteItem удаляет запись версии expected_version вместе с файлом. Другая версия даёт
 	// Aborted, запись не найдена даёт NotFound.
@@ -204,10 +205,11 @@ type VaultClient interface {
 	// ListItems отдаёт записи владельца по одной в сообщении, сначала последние изменённые.
 	ListItems(ctx context.Context, in *ListItemsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Item], error)
 	// UploadFile принимает заголовок и куски файла и сохраняет файл целиком или не сохраняет
-	// ничего.
+	// ничего. Занятые места загрузок дают ResourceExhausted, слишком медленная загрузка даёт
+	// DeadlineExceeded.
 	UploadFile(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[UploadFileRequest, ItemVersion], error)
-	// DownloadFile отдаёт запись файла и затем куски одной её версии по порядку. Замена файла
-	// во время скачивания даёт Aborted.
+	// DownloadFile отдаёт запись файла и затем куски одной её версии по порядку. Любая правка
+	// записи файла во время скачивания, в том числе переименование, даёт Aborted.
 	DownloadFile(ctx context.Context, in *DownloadFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DownloadFileResponse], error)
 }
 
@@ -322,7 +324,8 @@ type VaultServer interface {
 	// AlreadyExists, тип ITEM_TYPE_FILE даёт InvalidArgument: файлы сохраняет UploadFile.
 	CreateItem(context.Context, *CreateItemRequest) (*ItemVersion, error)
 	// UpdateItem заменяет данные записи версии expected_version и увеличивает версию на 1.
-	// Другая версия даёт Aborted, запись не найдена даёт NotFound.
+	// Повтор с той же expected_version и теми же данными, пока запись не правили снова,
+	// получает сохранённую версию. Другая версия даёт Aborted, запись не найдена даёт NotFound.
 	UpdateItem(context.Context, *UpdateItemRequest) (*ItemVersion, error)
 	// DeleteItem удаляет запись версии expected_version вместе с файлом. Другая версия даёт
 	// Aborted, запись не найдена даёт NotFound.
@@ -332,10 +335,11 @@ type VaultServer interface {
 	// ListItems отдаёт записи владельца по одной в сообщении, сначала последние изменённые.
 	ListItems(*ListItemsRequest, grpc.ServerStreamingServer[Item]) error
 	// UploadFile принимает заголовок и куски файла и сохраняет файл целиком или не сохраняет
-	// ничего.
+	// ничего. Занятые места загрузок дают ResourceExhausted, слишком медленная загрузка даёт
+	// DeadlineExceeded.
 	UploadFile(grpc.ClientStreamingServer[UploadFileRequest, ItemVersion]) error
-	// DownloadFile отдаёт запись файла и затем куски одной её версии по порядку. Замена файла
-	// во время скачивания даёт Aborted.
+	// DownloadFile отдаёт запись файла и затем куски одной её версии по порядку. Любая правка
+	// записи файла во время скачивания, в том числе переименование, даёт Aborted.
 	DownloadFile(*DownloadFileRequest, grpc.ServerStreamingServer[DownloadFileResponse]) error
 }
 

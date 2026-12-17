@@ -68,14 +68,14 @@ func (s *Store) Path() string {
 func (s *Store) Save(sess Session) (err error) {
 	data, err := json.Marshal(sess)
 	if err != nil {
-		return fmt.Errorf("encode session: %w", err)
+		return fmt.Errorf("кодирование сессии: %w", err)
 	}
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
-		return fmt.Errorf("create %s: %w", s.dir, err)
+		return fmt.Errorf("создание каталога %s: %w", s.dir, err)
 	}
 	tmp, err := os.CreateTemp(s.dir, "session-*.tmp")
 	if err != nil {
-		return fmt.Errorf("create temp session file: %w", err)
+		return fmt.Errorf("временный файл сессии: %w", err)
 	}
 	defer func() {
 		if err != nil {
@@ -85,16 +85,16 @@ func (s *Store) Save(sess Session) (err error) {
 	}()
 
 	if _, err := tmp.Write(data); err != nil {
-		return fmt.Errorf("write session: %w", err)
+		return fmt.Errorf("запись сессии: %w", err)
 	}
 	if err := tmp.Sync(); err != nil {
-		return fmt.Errorf("sync session: %w", err)
+		return fmt.Errorf("запись сессии на диск: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close session: %w", err)
+		return fmt.Errorf("закрытие файла сессии: %w", err)
 	}
 	if err := os.Rename(tmp.Name(), s.Path()); err != nil {
-		return fmt.Errorf("save session: %w", err)
+		return fmt.Errorf("сохранение сессии: %w", err)
 	}
 	return nil
 }
@@ -106,7 +106,7 @@ func (s *Store) Load() (Session, error) {
 		return Session{}, ErrNoSession
 	}
 	if err != nil {
-		return Session{}, fmt.Errorf("read session: %w", err)
+		return Session{}, fmt.Errorf("чтение сессии: %w", err)
 	}
 	var sess Session
 	if err := json.Unmarshal(data, &sess); err != nil {
@@ -118,10 +118,25 @@ func (s *Store) Load() (Session, error) {
 	return sess, nil
 }
 
+// Renew сохраняет новый токен sess, только если на диске сессия того же сервера и логина, а не logout или другой логин.
+func (s *Store) Renew(sess Session) error {
+	current, err := s.Load()
+	if errors.Is(err, ErrNoSession) || errors.Is(err, ErrCorrupted) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if current.Server != sess.Server || current.Login != sess.Login {
+		return nil
+	}
+	return s.Save(sess)
+}
+
 // Delete удаляет файл сессии, отсутствие файла ошибкой не считается.
 func (s *Store) Delete() error {
 	if err := os.Remove(s.Path()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("delete session: %w", err)
+		return fmt.Errorf("удаление сессии: %w", err)
 	}
 	return nil
 }

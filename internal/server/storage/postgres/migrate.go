@@ -27,7 +27,9 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) error {
 	if err != nil {
 		return fmt.Errorf("read migrations: %w", err)
 	}
-	driver, err := pgxmigrate.WithInstance(stdlib.OpenDBFromPool(pool), &pgxmigrate.Config{})
+	db := stdlib.OpenDB(*pool.Config().ConnConfig.Copy())
+	defer func() { _ = db.Close() }()
+	driver, err := pgxmigrate.WithInstance(db, &pgxmigrate.Config{})
 	if err != nil {
 		return fmt.Errorf("open migration driver: %w", err)
 	}
@@ -41,11 +43,11 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS) error {
 	defer stop()
 
 	err = m.Up()
-	var dirty migrate.ErrDirty
+	dirty, isDirty := errors.AsType[migrate.ErrDirty](err)
 	switch {
 	case err == nil, errors.Is(err, migrate.ErrNoChange):
 		return nil
-	case errors.As(err, &dirty):
+	case isDirty:
 		return fmt.Errorf("схема в грязном состоянии после миграции %d, её нужно поправить вручную", dirty.Version)
 	default:
 		return fmt.Errorf("apply migrations: %w", err)

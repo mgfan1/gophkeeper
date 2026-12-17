@@ -57,13 +57,24 @@ func serve(ctx context.Context, srv *grpc.Server, healthSrv *health.Server, lis 
 
 	select {
 	case err := <-served:
-		closePool()
 		logger.LogAttrs(ctx, slog.LevelError, "сервер перестал принимать вызовы", slog.String("error", err.Error()))
+		stop(ctx, srv, healthSrv, timeout, logger)
+		closePool()
 		return err
 	case <-ctx.Done():
 	}
 
 	logger.LogAttrs(ctx, slog.LevelInfo, "остановка", slog.String("cause", context.Cause(ctx).Error()))
+	stop(ctx, srv, healthSrv, timeout, logger)
+	if err := <-served; err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+		logger.LogAttrs(ctx, slog.LevelError, "сервер остановился с ошибкой", slog.String("error", err.Error()))
+	}
+	closePool()
+	logger.LogAttrs(ctx, slog.LevelInfo, "сервер остановлен")
+	return nil
+}
+
+func stop(ctx context.Context, srv *grpc.Server, healthSrv *health.Server, timeout time.Duration, logger *slog.Logger) {
 	healthSrv.Shutdown()
 	stopped := make(chan struct{})
 	go func() {
@@ -80,11 +91,4 @@ func serve(ctx context.Context, srv *grpc.Server, healthSrv *health.Server, lis 
 		srv.Stop()
 		<-stopped
 	}
-
-	if err := <-served; err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-		logger.LogAttrs(ctx, slog.LevelError, "сервер остановился с ошибкой", slog.String("error", err.Error()))
-	}
-	closePool()
-	logger.LogAttrs(ctx, slog.LevelInfo, "сервер остановлен")
-	return nil
 }

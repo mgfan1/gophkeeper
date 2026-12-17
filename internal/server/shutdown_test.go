@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"sync"
@@ -343,5 +344,48 @@ func TestServeStoppedBeforeStart(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.True(t, poolClosed)
+	})
+}
+
+type brokenListener struct {
+	net.Listener
+	accepted atomic.Int32
+	broken   chan struct{}
+}
+
+func (l *brokenListener) Accept() (net.Conn, error) {
+	if l.accepted.Add(1) == 1 {
+		return l.Listener.Accept()
+	}
+	<-l.broken
+	return nil, errors.New("listener broken")
+}
+
+func TestServeErrorWaitsForHandlers(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		var exited atomic.Bool
+		broken := make(chan struct{})
+		b := startBubble(t, &probe{wait: func(context.Context) error {
+			close(entered)
+			<-release
+			exited.Store(true)
+			return nil
+		}}, 10*time.Second, func(l net.Listener) net.Listener { return &brokenListener{Listener: l, broken: broken} }, nil)
+
+		go func() { _ = callWait(context.Background(), b.conn) }()
+		<-entered
+		close(broken)
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+		assert.False(t, finished(b.poolClosed), "пул закрыт под работающим обработчиком")
+
+		close(release)
+		require.EqualError(t, b.wait(), "listener broken")
+		assert.True(t, exited.Load())
+		assert.True(t, finished(b.poolClosed))
 	})
 }

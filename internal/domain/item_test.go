@@ -9,24 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestItemTypeValid(t *testing.T) {
-	t.Parallel()
-
-	tests := map[ItemType]bool{
-		-1:        false,
-		0:         false,
-		ItemLogin: true,
-		ItemText:  true,
-		ItemFile:  true,
-		ItemCard:  true,
-		ItemOTP:   true,
-		6:         false,
-	}
-	for typ, want := range tests {
-		assert.Equal(t, want, typ.Valid(), "тип %d", typ)
-	}
-}
-
 func TestParseItemID(t *testing.T) {
 	t.Parallel()
 
