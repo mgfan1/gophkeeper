@@ -1,0 +1,42 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: gophkeeper
+      POSTGRES_DB: gophkeeper
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD в .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "gophkeeper", "-d", "gophkeeper"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  server:
+    build:
+      context: .
+      args:
+        VERSION: ${VERSION:-N/A}
+        DATE: ${DATE:-N/A}
+        COMMIT: ${COMMIT:-N/A}
+    image: gophkeeper-server
+    user: "${SERVER_UID:-65532}:${SERVER_GID:-65532}"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ADDRESS: ":3200"
+      DATABASE_URI: postgres://gophkeeper:${POSTGRES_PASSWORD}@db:5432/gophkeeper?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:?задайте JWT_SECRET в .env}
+      TLS_CERT: /certs/server.pem
+      TLS_KEY: /certs/server-key.pem
+      SHUTDOWN_TIMEOUT: 10s
+    volumes:
+      - ./certs:/certs:ro
+    ports:
+      - "127.0.0.1:3200:3200"
+    stop_grace_period: 15s
+
+volumes:
+  db-data:

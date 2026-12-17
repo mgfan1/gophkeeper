@@ -15,7 +15,8 @@ import (
 	"time"
 )
 
-const validity = 365 * 24 * time.Hour
+// DefaultValidity - срок действия сертификатов, если он не задан.
+const DefaultValidity = 365 * 24 * time.Hour
 
 // Bundle - выпущенные сертификат CA, сертификат сервера и ключ сервера в PEM.
 type Bundle struct {
@@ -27,10 +28,18 @@ type Bundle struct {
 	ServerKey []byte
 }
 
-// Issue выпускает CA и сертификат сервера для имён и IP-адресов hosts.
+// Issue выпускает CA и сертификат сервера для имён и IP-адресов hosts на срок DefaultValidity.
 func Issue(hosts []string) (*Bundle, error) {
+	return IssueValid(hosts, DefaultValidity)
+}
+
+// IssueValid выпускает CA и сертификат сервера для имён и IP-адресов hosts на срок validity.
+func IssueValid(hosts []string, validity time.Duration) (*Bundle, error) {
 	if len(hosts) == 0 {
 		return nil, errors.New("certgen: не заданы имена сервера")
+	}
+	if validity <= 0 {
+		return nil, errors.New("certgen: срок действия должен быть положительным")
 	}
 	now := time.Now()
 

@@ -23,7 +23,7 @@ CLIENT_TARGETS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd6
 
 export MSYS_NO_PATHCONV := 1
 
-.PHONY: proto mocks build build-all test lint check cover
+.PHONY: proto mocks build build-all test lint check cover certs up down
 
 proto:
 	cd internal/proto && "$(PROTOC)" --go_out=. --go_opt=paths=source_relative --go_opt=default_api_level=API_OPAQUE \
@@ -35,6 +35,15 @@ mocks:
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o dist/ ./cmd/gophkeeper ./cmd/server
+
+certs:
+	go run ./cmd/certgen -out certs
+
+up:
+	VERSION="$(VERSION)" DATE="$(DATE)" COMMIT="$(COMMIT)" docker compose up -d --build
+
+down:
+	docker compose down
 
 build-all:
 	@for target in $(CLIENT_TARGETS); do \

@@ -11,7 +11,17 @@ packages:
   github.com/mgfan1/gophkeeper/internal/proto:
     interfaces:
       AuthServer:
+        configs:
+          - {}
+          - dir: internal/client
+            outpkg: client
+            inpackage: False
       VaultServer:
+        configs:
+          - {}
+          - dir: internal/client
+            outpkg: client
+            inpackage: False
   github.com/mgfan1/gophkeeper/internal/server/app:
     interfaces:
       Users:

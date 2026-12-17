@@ -62,6 +62,46 @@ make proto
 аксессоров, билдеров и методов `Unimplemented*Server` генератор комментариев не ставит, а сгенерированный файл
 вручную не правится. Поэтому файлы с пометкой `Code generated ... DO NOT EDIT.` исключены из проверки godoc.
 
+## Запуск
+
+Нужны Go 1.26 и Docker с Compose. Команды выполняются из корня клона, в Git Bash на Windows они те же.
+
+1. Сертификаты. Команда создаёт в каталоге `certs` самоподписанный CA `ca.pem`, сертификат сервера `server.pem`
+   для `localhost`, `127.0.0.1` и `::1` и ключ `server-key.pem` с правами `0600`. Ключ CA не сохраняется,
+   существующие файлы не перезаписываются. Дополнительные имена сервера задаёт `-hosts`, срок в днях `-days`.
+
+   ```bash
+   go run ./cmd/certgen -out certs
+   ```
+
+2. Секреты. Все переменные перечислены в `.env.example`, в `.env` нужны пароль базы и секрет JWT. На Linux с Docker
+   Engine туда же записываются `SERVER_UID` и `SERVER_GID`, иначе сервер в контейнере не прочитает ключ с правами
+   `0600`.
+
+   ```bash
+   echo "POSTGRES_PASSWORD=$(openssl rand -hex 32)" > .env
+   echo "JWT_SECRET=$(openssl rand -hex 32)" >> .env
+   echo "SERVER_UID=$(id -u)" >> .env && echo "SERVER_GID=$(id -g)" >> .env   # только Linux
+   ```
+
+3. База и сервер. Сервер стартует после проверки `pg_isready`, ждёт базу, применяет миграции и пишет в лог строку
+   `сервер запущен` с `addr` и `version`.
+
+   ```bash
+   docker compose up -d --build
+   docker compose ps
+   docker compose logs server
+   ```
+
+Сервер слушает `localhost:3200`, клиенту нужен файл `certs/ca.pem`. Остановка: `docker compose down`, вместе с
+базой: `docker compose down -v`. Пароль базы задаётся при первом запуске тома, после его смены том нужно удалить
+через `down -v`. Те же шаги выполняют `make certs`, `make up` и `make down`. `.env`, `certs/` и `*.pem` исключены из
+git. На Windows права `0600` у ключа меняют только флаг «только чтение», ключ защищают права NTFS на каталог
+пользователя.
+
+Образ сервера собирается в два этапа: бинарь на `golang:1.26`, итоговый образ на
+`gcr.io/distroless/static:nonroot` без оболочки, процесс работает от пользователя `nonroot`.
+
 ## Сервер
 
 | Флаг | Переменная | По умолчанию | Значение |
