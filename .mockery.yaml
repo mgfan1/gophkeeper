@@ -1,0 +1,43 @@
+with-expecter: true
+inpackage: true
+disable-version-string: true
+resolve-type-alias: false
+issue-845-fix: true
+dir: "{{.InterfaceDir}}"
+filename: "mock_{{.InterfaceName | snakecase}}_test.go"
+mockname: "mock{{.InterfaceName}}"
+outpkg: "{{.PackageName}}"
+packages:
+  github.com/mgfan1/gophkeeper/internal/proto:
+    interfaces:
+      AuthServer:
+        configs:
+          - {}
+          - dir: internal/client
+            outpkg: client
+            inpackage: False
+      VaultServer:
+        configs:
+          - {}
+          - dir: internal/client
+            outpkg: client
+            inpackage: False
+  github.com/mgfan1/gophkeeper/internal/server/app:
+    interfaces:
+      Users:
+      Items:
+      Files:
+      Hasher:
+      Tokens:
+      Clock:
+  github.com/mgfan1/gophkeeper/internal/server/grpcapi:
+    interfaces:
+      AuthService:
+      VaultService:
+      TokenVerifier:
+  github.com/mgfan1/gophkeeper/internal/cli:
+    interfaces:
+      Client:
+  github.com/mgfan1/gophkeeper/internal/tui:
+    interfaces:
+      Client:

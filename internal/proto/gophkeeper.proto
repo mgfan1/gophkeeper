@@ -1,0 +1,205 @@
+syntax = "proto3";
+
+package gophkeeper.v1;
+
+option go_package = "github.com/mgfan1/gophkeeper/internal/proto";
+
+import "google/protobuf/timestamp.proto";
+
+// Auth регистрирует владельца и выдаёт токен сессии. Вызовы Auth идут без токена.
+service Auth {
+  // Register создаёт владельца и сразу выдаёт токен. Повтор с тем же ключом выдаёт токен
+  // этого владельца, занятый логин с другим ключом даёт AlreadyExists, неверный логин или
+  // ключ входа не из 32 байт даёт InvalidArgument. Если очередь bcrypt не дошла до вызова за
+  // 5 сек, сервер отвечает Unavailable.
+  rpc Register(RegisterRequest) returns (TokenResponse);
+  // Login проверяет ключ входа и выдаёт новый токен. Неизвестный логин и неверный ключ
+  // дают одинаковый Unauthenticated, перегрузка bcrypt даёт Unavailable, как у Register.
+  rpc Login(LoginRequest) returns (TokenResponse);
+}
+
+// Vault хранит зашифрованные записи владельца. Каждый вызов несёт в метаданных authorization
+// значение "Bearer <токен>", владелец берётся только из токена.
+service Vault {
+  // CreateItem сохраняет новую запись с версией 1. Повтор с тем же id, типом и данными,
+  // пока запись не правили, получает тот же ответ. Id, занятый другой записью, даёт
+  // AlreadyExists, тип ITEM_TYPE_FILE даёт InvalidArgument: файлы сохраняет UploadFile.
+  rpc CreateItem(CreateItemRequest) returns (ItemVersion);
+  // UpdateItem заменяет данные записи версии expected_version и увеличивает версию на 1.
+  // Повтор с той же expected_version и теми же данными, пока запись не правили снова,
+  // получает сохранённую версию. Другая версия даёт Aborted, запись не найдена даёт NotFound.
+  rpc UpdateItem(UpdateItemRequest) returns (ItemVersion);
+  // DeleteItem удаляет запись версии expected_version вместе с файлом. Другая версия даёт
+  // Aborted, запись не найдена даёт NotFound.
+  rpc DeleteItem(DeleteItemRequest) returns (DeleteItemResponse);
+  // GetItem возвращает запись владельца по id.
+  rpc GetItem(GetItemRequest) returns (Item);
+  // ListItems отдаёт записи владельца по одной в сообщении, сначала последние изменённые.
+  rpc ListItems(ListItemsRequest) returns (stream Item);
+  // UploadFile принимает заголовок и куски файла и сохраняет файл целиком или не сохраняет
+  // ничего. Занятые места загрузок дают ResourceExhausted, слишком медленная загрузка даёт
+  // DeadlineExceeded.
+  rpc UploadFile(stream UploadFileRequest) returns (ItemVersion);
+  // DownloadFile отдаёт запись файла и затем куски одной её версии по порядку. Любая правка
+  // записи файла во время скачивания, в том числе переименование, даёт Aborted.
+  rpc DownloadFile(DownloadFileRequest) returns (stream DownloadFileResponse);
+}
+
+// ItemType задаёт тип записи. Значения хранятся в базе сервера и не меняются.
+enum ItemType {
+  // Тип не задан. В ListItemsRequest значит все типы, в CreateItemRequest даёт InvalidArgument.
+  ITEM_TYPE_UNSPECIFIED = 0;
+  // Логин и пароль.
+  ITEM_TYPE_LOGIN = 1;
+  // Произвольный текст.
+  ITEM_TYPE_TEXT = 2;
+  // Файл, его содержимое передают UploadFile и DownloadFile.
+  ITEM_TYPE_FILE = 3;
+  // Банковская карта.
+  ITEM_TYPE_CARD = 4;
+  // Секрет одноразовых кодов.
+  ITEM_TYPE_OTP = 5;
+}
+
+// RegisterRequest несёт данные регистрации владельца.
+message RegisterRequest {
+  // Логин. Сервер убирает пробелы по краям, приводит его к нижнему регистру и требует
+  // шаблон ^[a-z0-9._-]{3,64}$.
+  string login = 1;
+  // Ключ входа ровно из 32 байт. Клиент выводит его из мастер-пароля, сам пароль на сервер
+  // не уходит.
+  bytes auth_key = 2;
+}
+
+// LoginRequest несёт данные входа владельца.
+message LoginRequest {
+  // Логин, приводится так же, как при регистрации.
+  string login = 1;
+  // Ключ входа ровно из 32 байт.
+  bytes auth_key = 2;
+}
+
+// TokenResponse несёт токен сессии.
+message TokenResponse {
+  // Токен для метаданных authorization вызовов Vault.
+  string token = 1;
+  // Время, после которого токен недействителен.
+  google.protobuf.Timestamp expires_at = 2;
+}
+
+// Item описывает запись владельца так, как её хранит сервер.
+message Item {
+  // Id записи: UUID в канонической форме, 36 символов из цифр, строчных букв от a до f и
+  // дефисов.
+  string id = 1;
+  // Тип записи.
+  ItemType type = 2;
+  // Шифротекст записи от 1 до 65536 байт, для сервера непрозрачный.
+  bytes data = 3;
+  // Версия записи. Начинается с 1 и растёт на 1 с каждой правкой.
+  int64 version = 4;
+  // Время последней правки.
+  google.protobuf.Timestamp updated_at = 5;
+  // Размер шифротекста файла в байтах у записи типа ITEM_TYPE_FILE, у остальных 0.
+  int64 file_size = 6;
+}
+
+// ItemVersion несёт id и версию записи после сохранения.
+message ItemVersion {
+  // Id записи в канонической форме UUID.
+  string id = 1;
+  // Версия записи после сохранения.
+  int64 version = 2;
+}
+
+// CreateItemRequest несёт новую запись.
+message CreateItemRequest {
+  // Id новой записи в канонической форме UUID, его создаёт клиент. Другой вид id даёт
+  // InvalidArgument.
+  string id = 1;
+  // Тип записи, ITEM_TYPE_UNSPECIFIED даёт InvalidArgument.
+  ItemType type = 2;
+  // Шифротекст записи от 1 до 65536 байт.
+  bytes data = 3;
+}
+
+// UpdateItemRequest несёт новые данные записи.
+message UpdateItemRequest {
+  // Id записи в канонической форме UUID.
+  string id = 1;
+  // Версия, которую правил клиент. Без поля или со значением меньше 1 сервер отвечает
+  // InvalidArgument.
+  optional int64 expected_version = 2;
+  // Новый шифротекст записи от 1 до 65536 байт.
+  bytes data = 3;
+}
+
+// DeleteItemRequest называет запись для удаления.
+message DeleteItemRequest {
+  // Id записи в канонической форме UUID.
+  string id = 1;
+  // Версия, которую удаляет клиент. Без поля или со значением меньше 1 сервер отвечает
+  // InvalidArgument.
+  optional int64 expected_version = 2;
+}
+
+// DeleteItemResponse подтверждает удаление.
+message DeleteItemResponse {}
+
+// GetItemRequest называет запись по id.
+message GetItemRequest {
+  // Id записи в канонической форме UUID.
+  string id = 1;
+}
+
+// ListItemsRequest задаёт фильтр списка записей.
+message ListItemsRequest {
+  // Тип записей, ITEM_TYPE_UNSPECIFIED значит все типы.
+  ItemType type = 1;
+}
+
+// FileHeader открывает загрузку файла.
+message FileHeader {
+  // Id записи файла в канонической форме UUID.
+  string id = 1;
+  // Зашифрованные метаданные файла от 1 до 65536 байт.
+  bytes data = 2;
+  // Без поля загрузка создаёт новый файл, с полем заменяет файл этой версии. Значение
+  // меньше 1 даёт InvalidArgument.
+  optional int64 expected_version = 3;
+  // Общий размер шифротекста всех кусков в байтах, не меньше 16. Меньше 16 даёт
+  // InvalidArgument, больше предела сервера даёт ResourceExhausted до чтения кусков. Сумма
+  // кусков больше size прерывает загрузку с ResourceExhausted, нехватка байтов в конце
+  // стрима даёт InvalidArgument.
+  int64 size = 4;
+}
+
+// UploadFileRequest передаёт часть загрузки: сначала один заголовок, затем куски.
+message UploadFileRequest {
+  // Заголовок или кусок.
+  oneof part {
+    // Заголовок, первое и единственное такое сообщение стрима.
+    FileHeader header = 1;
+    // Кусок шифротекста от 16 до 65552 байт: 64 КиБ открытого текста и 16 байт тега. Все
+    // куски, кроме последнего, ровно 65552 байт, кусок после короткого даёт InvalidArgument.
+    // Пустой файл приходит одним куском в 16 байт.
+    bytes chunk = 2;
+  }
+}
+
+// DownloadFileRequest называет запись файла по id.
+message DownloadFileRequest {
+  // Id записи файла в канонической форме UUID.
+  string id = 1;
+}
+
+// DownloadFileResponse передаёт часть скачивания: сначала запись файла, затем куски.
+message DownloadFileResponse {
+  // Запись или кусок.
+  oneof part {
+    // Запись файла с версией и file_size, первое сообщение стрима.
+    Item header = 1;
+    // Кусок шифротекста по тем же правилам, что при загрузке.
+    bytes chunk = 2;
+  }
+}

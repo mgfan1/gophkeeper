@@ -1,0 +1,64 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  BUILDINFO: github.com/mgfan1/gophkeeper/internal/buildinfo
+
+jobs:
+  release:
+    name: Релиз клиента
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Тесты перед релизом
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+      - name: Сборка под пять платформ
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          commit="$(git rev-parse --short HEAD)"
+          ldflags="-X $BUILDINFO.Version=$tag -X $BUILDINFO.Date=$date -X $BUILDINFO.Commit=$commit"
+          echo "BUILD_DATE=$date" >> "$GITHUB_ENV"
+          for target in windows/amd64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os="${target%/*}"
+            arch="${target#*/}"
+            ext=""
+            if [ "$os" = windows ]; then ext=".exe"; fi
+            GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "$ldflags" \
+              -o "dist/gophkeeper-$os-$arch$ext" ./cmd/gophkeeper
+          done
+      - name: Версия в бинаре совпадает с тегом
+        run: |
+          ./dist/gophkeeper-linux-amd64 version | tee version.txt
+          grep -qx "Build version: ${GITHUB_REF_NAME}" version.txt
+          grep -qx "Build date: ${BUILD_DATE}" version.txt
+          grep -qx "Build commit: $(git rev-parse --short HEAD)" version.txt
+      - name: Контрольные суммы
+        working-directory: dist
+        run: |
+          sha256sum gophkeeper-* > checksums.txt
+          sha256sum -c checksums.txt
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          prerelease=""
+          case "${GITHUB_REF_NAME}" in
+            *-*) prerelease="--prerelease" ;;
+          esac
+          gh release create "${GITHUB_REF_NAME}" dist/* --title "GophKeeper ${GITHUB_REF_NAME}" --generate-notes $prerelease
