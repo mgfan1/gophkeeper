@@ -34,7 +34,11 @@ func TestSaveAndLoad(t *testing.T) {
 
 	entries, err := os.ReadDir(filepath.Dir(store.Path()))
 	require.NoError(t, err)
-	assert.Len(t, entries, 1)
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	assert.ElementsMatch(t, []string{FileName, lockName}, names)
 }
 
 func TestSessionPermissions(t *testing.T) {
@@ -65,10 +69,9 @@ func TestSaveFailureLeavesNoTempFiles(t *testing.T) {
 	err := NewStore(dir).Save(sample("token"))
 
 	require.Error(t, err)
-	entries, err := os.ReadDir(dir)
+	matches, err := filepath.Glob(filepath.Join(dir, "session-*.tmp"))
 	require.NoError(t, err)
-	require.Len(t, entries, 1)
-	assert.Equal(t, FileName, entries[0].Name())
+	assert.Empty(t, matches)
 }
 
 func TestLoadErrors(t *testing.T) {
@@ -98,6 +101,55 @@ func TestDelete(t *testing.T) {
 	_, err := store.Load()
 	require.ErrorIs(t, err, ErrNoSession)
 	require.NoError(t, store.Delete())
+}
+
+func TestNoDirectoryNoSession(t *testing.T) {
+	t.Parallel()
+
+	dir := filepath.Join(t.TempDir(), "gk")
+	store := NewStore(dir)
+
+	_, err := store.Load()
+	require.ErrorIs(t, err, ErrNoSession)
+	require.NoError(t, store.Delete())
+	require.NoError(t, store.Renew(sample("old"), sample("new")))
+	assert.NoDirExists(t, dir)
+}
+
+func TestLoadDuringSave(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, NewStore(dir).Save(sample("first")))
+
+	stop := make(chan struct{})
+	loads := make(chan error, 1)
+	go func() {
+		reader := NewStore(dir)
+		for {
+			select {
+			case <-stop:
+				loads <- nil
+				return
+			default:
+			}
+			if _, err := reader.Load(); err != nil {
+				loads <- err
+				return
+			}
+		}
+	}()
+
+	writer := NewStore(dir)
+	var saveErr error
+	for range 200 {
+		if saveErr = writer.Save(sample("next")); saveErr != nil {
+			break
+		}
+	}
+	close(stop)
+	require.NoError(t, <-loads)
+	require.NoError(t, saveErr)
 }
 
 func TestDir(t *testing.T) {
@@ -130,7 +182,7 @@ func TestRenewKeepsOtherSession(t *testing.T) {
 		t.Parallel()
 		store := NewStore(t.TempDir())
 		require.NoError(t, store.Save(alice))
-		require.NoError(t, store.Renew(renewed))
+		require.NoError(t, store.Renew(alice, renewed))
 		got, err := store.Load()
 		require.NoError(t, err)
 		assert.Equal(t, "new", got.Token)
@@ -142,7 +194,7 @@ func TestRenewKeepsOtherSession(t *testing.T) {
 		bob := alice
 		bob.Login, bob.Token = "bob", "bob-token"
 		require.NoError(t, store.Save(bob))
-		require.NoError(t, store.Renew(renewed))
+		require.NoError(t, store.Renew(alice, renewed))
 		got, err := store.Load()
 		require.NoError(t, err)
 		assert.Equal(t, "bob-token", got.Token)
@@ -151,8 +203,79 @@ func TestRenewKeepsOtherSession(t *testing.T) {
 	t.Run("вышли", func(t *testing.T) {
 		t.Parallel()
 		store := NewStore(t.TempDir())
-		require.NoError(t, store.Renew(renewed))
+		require.NoError(t, store.Renew(alice, renewed))
 		_, err := store.Load()
 		require.ErrorIs(t, err, ErrNoSession)
 	})
+
+	t.Run("вошли тем же логином заново", func(t *testing.T) {
+		t.Parallel()
+		store := NewStore(t.TempDir())
+		again := alice
+		again.Token = "login-token"
+		require.NoError(t, store.Save(again))
+		require.NoError(t, store.Renew(alice, renewed))
+		got, err := store.Load()
+		require.NoError(t, err)
+		assert.Equal(t, "login-token", got.Token)
+	})
+}
+
+func TestStoreWaitsForLock(t *testing.T) {
+	t.Parallel()
+
+	ops := map[string]func(*Store) error{
+		"Save":   func(s *Store) error { return s.Save(sample("new")) },
+		"Renew":  func(s *Store) error { return s.Renew(sample("old"), sample("new")) },
+		"Delete": func(s *Store) error { return s.Delete() },
+		"Load": func(s *Store) error {
+			_, err := s.Load()
+			return err
+		},
+	}
+	for name, op := range ops {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			require.NoError(t, NewStore(dir).Save(sample("old")))
+			unlock, err := NewStore(dir).lock()
+			require.NoError(t, err)
+
+			done := make(chan error, 1)
+			go func() { done <- op(NewStore(dir)) }()
+			requireWaiting(t, done, unlock)
+			unlock()
+			require.NoError(t, <-done)
+		})
+	}
+}
+
+func TestRenewChecksSessionUnderLock(t *testing.T) {
+	t.Parallel()
+
+	store := NewStore(t.TempDir())
+	require.NoError(t, store.Save(sample("old")))
+	unlock, err := store.lock()
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	go func() { done <- store.Renew(sample("old"), sample("new")) }()
+	requireWaiting(t, done, unlock)
+	require.NoError(t, os.Remove(store.Path()))
+	unlock()
+
+	require.NoError(t, <-done)
+	_, err = store.Load()
+	require.ErrorIs(t, err, ErrNoSession)
+}
+
+func requireWaiting(t *testing.T, done <-chan error, unlock func()) {
+	t.Helper()
+
+	select {
+	case err := <-done:
+		unlock()
+		t.Fatalf("вызов не дождался блокировки: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
 }

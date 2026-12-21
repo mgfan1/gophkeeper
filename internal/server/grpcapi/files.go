@@ -59,6 +59,9 @@ func (s *VaultServer) UploadFile(stream grpc.ClientStreamingServer[pb.UploadFile
 		return toStatus(ctx, err)
 	}
 
+	// Отмена gctx не прерывает stream.Recv, который читатель уже начал. Такой Recv вернётся с очередным сообщением
+	// клиента, с концом его отправки или с завершением RPC, а при молчащем клиенте RPC завершится только после выхода
+	// из обработчика. Поэтому таймер лишь ограничивает ожидание читателя и не гарантирует, что читатель завершился.
 	timer := time.NewTimer(s.chunkWait)
 	defer timer.Stop()
 	select {

@@ -119,14 +119,19 @@ func (m Model) signIn(password []byte, login string) tea.Cmd {
 		if err != nil {
 			return loginDoneMsg{err: err}
 		}
-		sess = session.Session{
+		next := session.Session{
 			Server: deps.Server, Login: login, Token: grant.Token, ExpiresAt: grant.ExpiresAt, Verifier: keys.Verifier,
 		}
-		if err := deps.Store.Save(sess); err != nil {
+		if has {
+			err = deps.Store.Renew(sess, next)
+		} else {
+			err = deps.Store.Save(next)
+		}
+		if err != nil {
 			return loginDoneMsg{err: err}
 		}
 		deps.Client.SetToken(grant.Token)
-		return loginDoneMsg{keys: keys, sess: sess}
+		return loginDoneMsg{keys: keys, sess: next}
 	}
 }
 

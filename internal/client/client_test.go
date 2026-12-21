@@ -470,22 +470,24 @@ func TestUpdateRecordChecksID(t *testing.T) {
 func TestRetryRejectedAfterTimeout(t *testing.T) {
 	t.Parallel()
 
-	c, s := startClient(t, 500*time.Millisecond)
-	var calls atomic.Int32
-	s.vault.EXPECT().CreateItem(mock.Anything, mock.Anything).
-		RunAndReturn(func(ctx context.Context, _ *pb.CreateItemRequest) (*pb.ItemVersion, error) {
-			if calls.Add(1) == 1 {
-				<-ctx.Done()
-				return nil, ctx.Err()
-			}
-			return nil, status.Error(codes.Unauthenticated, "сессия недействительна, выполните gophkeeper login")
-		})
+	synctest.Test(t, func(t *testing.T) {
+		c, s := startClient(t, 500*time.Millisecond)
+		var calls atomic.Int32
+		s.vault.EXPECT().CreateItem(mock.Anything, mock.Anything).
+			RunAndReturn(func(ctx context.Context, _ *pb.CreateItemRequest) (*pb.ItemVersion, error) {
+				if calls.Add(1) == 1 {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				}
+				return nil, status.Error(codes.Unauthenticated, "сессия недействительна, выполните gophkeeper login")
+			})
 
-	id, err := c.CreateRecord(t.Context(), testRecordKey, loginRecord())
+		id, err := c.CreateRecord(t.Context(), testRecordKey, loginRecord())
 
-	require.ErrorIs(t, err, ErrTimeout, "исход первой попытки неизвестен, вход заново создал бы дубль")
-	assert.True(t, vault.ValidItemID(id))
-	assert.Equal(t, int32(2), calls.Load())
+		require.ErrorIs(t, err, ErrTimeout, "исход первой попытки неизвестен, вход заново создал бы дубль")
+		assert.True(t, vault.ValidItemID(id))
+		assert.Equal(t, int32(2), calls.Load())
+	})
 }
 
 func TestGetRecordKeepsIDOnDecryptError(t *testing.T) {

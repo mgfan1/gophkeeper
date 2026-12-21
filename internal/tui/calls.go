@@ -51,7 +51,7 @@ func (c caller) relogin(ctx context.Context) (session.Session, error) {
 	}
 	sess := c.sess
 	sess.Token, sess.ExpiresAt = grant.Token, grant.ExpiresAt
-	if err := c.store.Renew(sess); err != nil {
+	if err := c.store.Renew(c.sess, sess); err != nil {
 		return session.Session{}, err
 	}
 	c.client.SetToken(grant.Token)

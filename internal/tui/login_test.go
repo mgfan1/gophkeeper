@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/mgfan1/gophkeeper/internal/client"
+	"github.com/mgfan1/gophkeeper/internal/session"
 	"github.com/mgfan1/gophkeeper/internal/vault"
 )
 
@@ -110,7 +111,9 @@ func TestTokenExpiredDuringSession(t *testing.T) {
 	h.client.EXPECT().SetToken("new-token").Once()
 	h.expectList(loginItem(idA, "почта", 1))
 
-	m := New(h.deps(), h.session(testServer))
+	sess := h.session(testServer)
+	require.NoError(t, h.store.Save(*sess))
+	m := New(h.deps(), sess)
 	m, _ = press(t, m, testPassword)
 	m, cmd := press(t, m, "enter")
 	m = settle(t, m, cmd)
@@ -118,6 +121,70 @@ func TestTokenExpiredDuringSession(t *testing.T) {
 	assert.Contains(t, m.View(), "почта")
 	assert.Equal(t, 1, h.derives, "пароль заново не спрашивается")
 	assert.Equal(t, "new-token", m.sess.Token)
+	saved, err := h.store.Load()
+	require.NoError(t, err)
+	assert.Equal(t, "new-token", saved.Token)
+}
+
+func TestExpiredUnlockKeepsSessionChangedElsewhere(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		elsewhere func(t *testing.T, store *session.Store, sess session.Session)
+		wantToken string
+	}{
+		{
+			name:      "сессия не менялась",
+			elsewhere: func(*testing.T, *session.Store, session.Session) {},
+			wantToken: "new-token",
+		},
+		{
+			name: "выход в другом терминале",
+			elsewhere: func(t *testing.T, store *session.Store, _ session.Session) {
+				t.Helper()
+				require.NoError(t, store.Delete())
+			},
+		},
+		{
+			name: "вход другим логином",
+			elsewhere: func(t *testing.T, store *session.Store, sess session.Session) {
+				t.Helper()
+				sess.Login, sess.Token, sess.ExpiresAt = "bob", "bob-token", testNow.Add(time.Hour)
+				require.NoError(t, store.Save(sess))
+			},
+			wantToken: "bob-token",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newHarness(t)
+			sess := h.session(testServer)
+			sess.ExpiresAt = testNow.Add(-time.Minute)
+			require.NoError(t, h.store.Save(*sess))
+			grant := client.Grant{Token: "new-token", ExpiresAt: testNow.Add(24 * time.Hour)}
+			h.client.EXPECT().Login(mock.Anything, "alice", h.keys().AuthKey).Return(grant, nil).Once()
+			h.client.EXPECT().SetToken("new-token").Once()
+			h.expectList()
+
+			m := New(h.deps(), sess)
+			tt.elsewhere(t, h.store, *sess)
+			m, _ = press(t, m, testPassword)
+			m, cmd := press(t, m, "enter")
+			m = settle(t, m, cmd)
+			require.Equal(t, screenList, m.screen)
+
+			got, err := h.store.Load()
+			if tt.wantToken == "" {
+				require.ErrorIs(t, err, session.ErrNoSession)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantToken, got.Token)
+		})
+	}
 }
 
 func TestExpiredSessionRelogsBeforeCall(t *testing.T) {

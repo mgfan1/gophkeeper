@@ -16,6 +16,8 @@ const FileName = "session.json"
 // EnvHome - переменная окружения с каталогом сессии.
 const EnvHome = "GOPHKEEPER_HOME"
 
+const lockName = "session.lock"
+
 var (
 	// ErrNoSession - файла сессии нет.
 	ErrNoSession = errors.New("нет сессии, выполните gophkeeper login")
@@ -65,13 +67,22 @@ func (s *Store) Path() string {
 }
 
 // Save записывает сессию через временный файл и переименование, прежний файл при сбое остаётся целым.
-func (s *Store) Save(sess Session) (err error) {
+func (s *Store) Save(sess Session) error {
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return fmt.Errorf("создание каталога %s: %w", s.dir, err)
+	}
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return s.save(sess)
+}
+
+func (s *Store) save(sess Session) (err error) {
 	data, err := json.Marshal(sess)
 	if err != nil {
 		return fmt.Errorf("кодирование сессии: %w", err)
-	}
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
-		return fmt.Errorf("создание каталога %s: %w", s.dir, err)
 	}
 	tmp, err := os.CreateTemp(s.dir, "session-*.tmp")
 	if err != nil {
@@ -101,6 +112,18 @@ func (s *Store) Save(sess Session) (err error) {
 
 // Load читает сессию, отсутствие файла даёт ErrNoSession, неразборчивый файл ErrCorrupted.
 func (s *Store) Load() (Session, error) {
+	unlock, err := s.lock()
+	if errors.Is(err, fs.ErrNotExist) {
+		return Session{}, ErrNoSession
+	}
+	if err != nil {
+		return Session{}, err
+	}
+	defer unlock()
+	return s.load()
+}
+
+func (s *Store) load() (Session, error) {
 	data, err := os.ReadFile(s.Path())
 	if errors.Is(err, fs.ErrNotExist) {
 		return Session{}, ErrNoSession
@@ -118,25 +141,58 @@ func (s *Store) Load() (Session, error) {
 	return sess, nil
 }
 
-// Renew сохраняет новый токен sess, только если на диске сессия того же сервера и логина, а не logout или другой логин.
-func (s *Store) Renew(sess Session) error {
-	current, err := s.Load()
+// Renew заменяет сессию prev на next, только если на диске всё ещё сессия с токеном prev.
+func (s *Store) Renew(prev, next Session) error {
+	unlock, err := s.lock()
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	current, err := s.load()
 	if errors.Is(err, ErrNoSession) || errors.Is(err, ErrCorrupted) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if current.Server != sess.Server || current.Login != sess.Login {
+	if current.Token != prev.Token {
 		return nil
 	}
-	return s.Save(sess)
+	return s.save(next)
 }
 
 // Delete удаляет файл сессии, отсутствие файла ошибкой не считается.
 func (s *Store) Delete() error {
+	unlock, err := s.lock()
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	if err := os.Remove(s.Path()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("удаление сессии: %w", err)
 	}
 	return nil
+}
+
+func (s *Store) lock() (unlock func(), err error) {
+	f, err := os.OpenFile(filepath.Join(s.dir, lockName), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("файл блокировки сессии: %w", err)
+	}
+	if err := lockFile(f); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("блокировка файла сессии: %w", err)
+	}
+	return func() {
+		_ = unlockFile(f)
+		_ = f.Close()
+	}, nil
 }

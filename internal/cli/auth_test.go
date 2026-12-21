@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -158,9 +159,9 @@ func TestLoginErrors(t *testing.T) {
 		h.client.EXPECT().Login(mock.Anything, "alice", mock.Anything).Return(testGrant, nil)
 
 		assert.Equal(t, 1, h.run(testPassword+"\n", "login", "-login", "alice"))
-		entries, err := os.ReadDir(h.env[session.EnvHome])
+		tmp, err := filepath.Glob(filepath.Join(h.env[session.EnvHome], "session-*.tmp"))
 		require.NoError(t, err)
-		assert.Len(t, entries, 1)
+		assert.Empty(t, tmp)
 	})
 
 	t.Run("неверный логин", func(t *testing.T) {

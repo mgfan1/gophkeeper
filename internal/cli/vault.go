@@ -104,10 +104,12 @@ func (v *vaultSession) relogin(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	v.sess.Token, v.sess.ExpiresAt = grant.Token, grant.ExpiresAt
-	if err := v.store.Renew(v.sess); err != nil {
+	renewed := v.sess
+	renewed.Token, renewed.ExpiresAt = grant.Token, grant.ExpiresAt
+	if err := v.store.Renew(v.sess, renewed); err != nil {
 		return err
 	}
+	v.sess = renewed
 	v.client.SetToken(grant.Token)
 	return nil
 }

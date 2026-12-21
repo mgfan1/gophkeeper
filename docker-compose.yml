@@ -27,7 +27,8 @@ services:
         condition: service_healthy
     environment:
       ADDRESS: ":3200"
-      DATABASE_URI: postgres://gophkeeper:${POSTGRES_PASSWORD}@db:5432/gophkeeper?sslmode=disable
+      DATABASE_URI: postgres://gophkeeper@db:5432/gophkeeper?sslmode=disable
+      PGPASSWORD: ${POSTGRES_PASSWORD}
       JWT_SECRET: ${JWT_SECRET:?задайте JWT_SECRET в .env}
       TLS_CERT: /certs/server.pem
       TLS_KEY: /certs/server-key.pem

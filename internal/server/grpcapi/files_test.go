@@ -559,3 +559,56 @@ func TestUploadRejectedHeaderReadsNothingMore(t *testing.T) {
 	requireStatus(t, err, codes.ResourceExhausted, "размер больше допустимого")
 	assert.Equal(t, int32(1), reads.Load(), "после отказа по заголовку куски не читаются")
 }
+
+type pendingRecvStream struct {
+	grpc.ServerStream
+	reads    *atomic.Int32
+	entered  chan struct{}
+	returned *atomic.Bool
+	left     chan bool
+}
+
+func (s pendingRecvStream) RecvMsg(m any) error {
+	if s.reads.Add(1) != 2 {
+		return s.ServerStream.RecvMsg(m)
+	}
+	close(s.entered)
+	err := s.ServerStream.RecvMsg(m)
+	s.left <- s.returned.Load()
+	return err
+}
+
+func TestUploadFileRecvOutlivesHandler(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		var reads atomic.Int32
+		var returned atomic.Bool
+		entered := make(chan struct{})
+		left := make(chan bool, 1)
+		pending := func(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+			err := handler(srv, pendingRecvStream{ServerStream: ss, reads: &reads, entered: entered, returned: &returned, left: left})
+			returned.Store(true)
+			return err
+		}
+		service := newMockVaultService(t)
+		conn, _ := startServerWith(t, func(srv *grpc.Server) { pb.RegisterVaultServer(srv, NewVaultServer(service, testLimits)) },
+			nil, []grpc.StreamServerInterceptor{pending}, nil)
+		service.EXPECT().UploadFile(mock.Anything, mock.Anything, mock.Anything).
+			RunAndReturn(func(_ context.Context, _ domain.FileHeader, next func() ([]byte, error)) (int64, error) {
+				go func() { _, _ = next() }()
+				<-entered
+				return 0, errors.New("сбой записи в базу")
+			})
+
+		stream, err := pb.NewVaultClient(conn).UploadFile(t.Context())
+		require.NoError(t, err)
+		require.NoError(t, stream.Send(headerMsg(32)))
+		start := time.Now()
+		err = stream.RecvMsg(new(pb.ItemVersion))
+
+		assert.Equal(t, codes.Internal, status.Code(err))
+		assert.Equal(t, testLimits.ChunkWait, time.Since(start), "обработчик ждёт читателя не дольше срока куска")
+		assert.True(t, <-left, "при молчащем клиенте начатый Recv вернулся только после выхода из обработчика")
+	})
+}
