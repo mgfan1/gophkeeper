@@ -1,0 +1,9 @@
+.git
+.github
+.tmp
+certs
+dist
+.env
+*.pem
+coverage.out
+coverage.html
